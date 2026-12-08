@@ -1,0 +1,787 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1">
+<link rel="icon" type="image/x-icon" href="/car/favicon.ico">
+<link rel="icon" type="image/png" sizes="32x32" href="/car/favicon-32x32.png">
+<link rel="icon" type="image/png" sizes="16x16" href="/car/favicon-16x16.png">
+<link rel="apple-touch-icon" sizes="180x180" href="/car/favicon-180x180.png">
+<title>PlexCast</title>
+<style>
+  :root {
+    --bg: #0b0f17;
+    --surface: #131a26;
+    --surface2: #1b2436;
+    --acc: #00d4ff;
+    --green: #1ed760;
+    --txt: #f2f5f9;
+    --sub: #94a3b8;
+    --border: rgba(255,255,255,0.08);
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent; }
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
+    background: var(--bg);
+    color: var(--txt);
+    height: 100vh;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+  header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding: 14px 24px;
+    border-bottom: 1px solid var(--border);
+    flex-shrink: 0;
+  }
+  header h1 { font-size: 20px; font-weight: 800; letter-spacing: 0.4px; }
+  .hdr-right { display: flex; gap: 10px; align-items: center; }
+  .pill { font-size: 13px; padding: 5px 12px; border-radius: 999px; background: var(--surface2); color: var(--acc); font-weight: 700; }
+
+  /* Scrollable car-friendly History + Queue list */
+  main {
+    flex: 1;
+    overflow-y: auto;
+    -webkit-overflow-scrolling: touch;
+    padding: 12px 24px 20px;
+  }
+  .section-hdr {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    font-size: 13px;
+    font-weight: 800;
+    text-transform: uppercase;
+    letter-spacing: 0.08em;
+    color: var(--sub);
+    padding: 14px 6px 8px;
+  }
+  .section-hdr .tag {
+    font-size: 11px;
+    padding: 3px 9px;
+    border-radius: 999px;
+    background: var(--surface2);
+    color: var(--sub);
+    font-weight: 700;
+    text-transform: none;
+    letter-spacing: 0;
+  }
+  .track-list {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .track-row {
+    display: flex;
+    align-items: center;
+    gap: 16px;
+    min-height: 78px;
+    padding: 10px 16px;
+    border-radius: 16px;
+    background: var(--surface);
+    border: 2px solid transparent;
+    transition: background 0.14s, border-color 0.14s, transform 0.1s;
+  }
+  .track-row.tappable { cursor: pointer; }
+  .track-row.tappable:active { transform: scale(0.99); background: var(--surface2); }
+  .track-row.readonly { cursor: default; opacity: 0.92; }
+  .track-row.active {
+    background: linear-gradient(90deg, rgba(0,212,255,0.18), rgba(30,215,96,0.10));
+    border-color: var(--acc);
+    opacity: 1;
+  }
+  .track-row.pending-splice {
+    opacity: 0.45;
+  }
+  .row-art {
+    width: 60px;
+    height: 60px;
+    border-radius: 10px;
+    object-fit: cover;
+    background: var(--surface2);
+    flex-shrink: 0;
+  }
+  .row-meta { flex: 1; min-width: 0; }
+  .row-title {
+    font-size: 19px;
+    font-weight: 700;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .track-row.active .row-title { color: var(--acc); }
+  .row-sub {
+    font-size: 14px;
+    color: var(--sub);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    margin-top: 3px;
+  }
+  .row-badge {
+    font-size: 12px;
+    font-weight: 800;
+    padding: 5px 11px;
+    border-radius: 999px;
+    background: rgba(0,212,255,0.16);
+    color: var(--acc);
+    flex-shrink: 0;
+  }
+  .row-badge.history {
+    background: rgba(255,255,255,0.06);
+    color: var(--sub);
+  }
+  .empty {
+    padding: 36px 16px;
+    text-align: center;
+    color: var(--sub);
+    font-size: 16px;
+  }
+
+  /* Bottom player controls */
+  footer {
+    background: #101622;
+    border-top: 1px solid var(--border);
+    padding: 14px 24px;
+    display: flex;
+    align-items: center;
+    gap: 18px;
+    flex-shrink: 0;
+  }
+  .np-art { width: 68px; height: 68px; border-radius: 12px; object-fit: cover; background: var(--surface2); flex-shrink: 0; }
+  .np-info { flex: 1; min-width: 0; }
+  .np-title { font-size: 20px; font-weight: 800; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .np-sub { font-size: 14px; color: var(--sub); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-top: 3px; }
+  .controls { display: flex; gap: 14px; }
+  button {
+    background: var(--surface2);
+    color: var(--txt);
+    border: none;
+    border-radius: 14px;
+    padding: 16px 24px;
+    font-size: 20px;
+    font-weight: 800;
+    cursor: pointer;
+    min-width: 72px;
+  }
+  .controls button {
+    min-width: 104px;
+    height: 62px;
+    padding: 0 28px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+  }
+  .controls button svg {
+    width: 32px;
+    height: 32px;
+    fill: currentColor;
+    display: block;
+  }
+  button.sm { padding: 7px 14px; font-size: 13px; min-width: auto; border-radius: 999px; }
+  button.fs-btn {
+    padding: 7px 11px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    color: var(--acc);
+  }
+  button.fs-btn svg { width: 20px; height: 20px; fill: currentColor; display: block; }
+  button.primary { background: var(--acc); color: #04131c; }
+  audio { display: none; }
+  .toast {
+    position: fixed;
+    top: 16px;
+    left: 50%;
+    transform: translateX(-50%) translateY(-14px);
+    background: var(--acc);
+    color: #04131c;
+    font-size: 14px;
+    font-weight: 800;
+    padding: 10px 18px;
+    border-radius: 999px;
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 0.18s, transform 0.18s;
+    z-index: 9999;
+    box-shadow: 0 8px 28px rgba(0,0,0,0.6);
+    white-space: nowrap;
+  }
+  .toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+
+  /* Lock Screen */
+  .lock-screen {
+    position: fixed;
+    inset: 0;
+    background: var(--bg);
+    z-index: 50;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 18px;
+    padding: 24px;
+    text-align: center;
+  }
+  .lock-screen.hidden { display: none; }
+  .qr-box { background: #fff; padding: 16px; border-radius: 20px; width: 270px; height: 270px; display: flex; align-items: center; justify-content: center; }
+  .qr-box img { width: 100%; height: 100%; }
+</style>
+</head>
+<body>
+
+<div id="lockScreen" class="lock-screen">
+  <h2>Unlock PlexCast</h2>
+  <p style="color:var(--sub);max-width:440px">Open <strong>PlexCast</strong> on your iPhone and tap <strong>Open QR Scanner</strong> (or scan with your iPhone Camera) to unlock with Face ID.</p>
+  <div class="qr-box"><img id="qrImg" alt="Pairing QR"></div>
+  <div id="qrStatus" style="color:var(--acc);font-size:14px">Waiting for iPhone scan...</div>
+  <button onclick="startPairing()">Refresh QR</button>
+</div>
+
+<div id="toast" class="toast"></div>
+
+<header>
+  <h1 style="display:flex;align-items:center;gap:10px;"><img src="/car/favicon-32x32.png" width="26" height="26" alt="" style="border-radius:6px;">PLEXCAST</h1>
+  <div class="hdr-right">
+    <button id="histJumpBtn" class="sm" style="display:none" onclick="jumpToHistory()">History</button>
+    <span id="wsBadge" class="pill">Connecting...</span>
+    <button id="fsBtn" class="sm fs-btn" onclick="toggleFullscreen()" title="Fullscreen" aria-label="Fullscreen">
+      <svg viewBox="0 0 24 24"><path d="M7 14H5v5h5v-2H7v-3zm-2-4h2V7h3V5H5v5zm12 7h-3v2h5v-5h-2v3zM14 5v2h3v3h2V5h-5z"/></svg>
+    </button>
+  </div>
+</header>
+
+<main id="listScroller">
+  <div id="historySection" style="display:none;">
+    <div class="section-hdr">
+      <span>History</span>
+      <span id="historyCount" class="tag">0 / 100 · Tap to play</span>
+    </div>
+    <div id="historyList" class="track-list"></div>
+  </div>
+
+  <div id="queueSection">
+    <div class="section-hdr">
+      <span>Queue</span>
+      <span id="queueTag" class="tag">Read-only from Remote</span>
+    </div>
+    <div id="queueList" class="track-list">
+      <div class="empty">Select an artist, album, playlist, or radio on your phone to start playing.</div>
+    </div>
+  </div>
+</main>
+
+<footer>
+  <img id="npArt" class="np-art" alt="">
+  <div class="np-info">
+    <div id="npTitle" class="np-title">Nothing playing</div>
+    <div id="npSub" class="np-sub">Ready</div>
+  </div>
+  <div class="controls">
+    <button onclick="handlePrev()" aria-label="Previous">
+      <svg viewBox="0 0 24 24"><path d="M6 6h2v12H6zm3.5 6l8.5 6V6z"/></svg>
+    </button>
+    <button id="playBtn" class="primary" onclick="togglePlay()" aria-label="Play or Pause">
+      <svg viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg>
+    </button>
+    <button onclick="handleNext()" aria-label="Next">
+      <svg viewBox="0 0 24 24"><path d="M6 18l8.5-6L6 6v12zM16 6v12h2V6h-2z"/></svg>
+    </button>
+  </div>
+</footer>
+
+<audio id="audio" preload="auto"></audio>
+
+<script>
+const MAX_HISTORY = 100;
+const HISTORY_STORAGE_KEY = 'cardj_history_v1';
+
+const qs = new URLSearchParams(location.search);
+const tok = qs.get('token') || '';
+const tokQ = tok ? ('?token=' + encodeURIComponent(tok)) : '';
+
+const lockEl = document.getElementById('lockScreen');
+const qrImg = document.getElementById('qrImg');
+const qrStatus = document.getElementById('qrStatus');
+const audio = document.getElementById('audio');
+const wsBadge = document.getElementById('wsBadge');
+const historySection = document.getElementById('historySection');
+const historyCount = document.getElementById('historyCount');
+const historyListEl = document.getElementById('historyList');
+const queueListEl = document.getElementById('queueList');
+const npArt = document.getElementById('npArt');
+const npTitle = document.getElementById('npTitle');
+const npSub = document.getElementById('npSub');
+const playBtn = document.getElementById('playBtn');
+
+let ws = null;
+let pairTimer = null;
+let curState = {};
+let curAudioKey = '';
+let lastQueueTrack = null;
+let lastActiveId = '';
+let autoRadioPending = false;
+
+// Player-local 100-deep history (independent of remote)
+let trackHistory = loadHistory();
+// When non-null, user tapped trackHistory[historyPickIndex] and it is currently playing
+let historyPickIndex = null;
+
+function loadHistory() {
+  try {
+    const raw = localStorage.getItem(HISTORY_STORAGE_KEY);
+    const parsed = raw ? JSON.parse(raw) : [];
+    return Array.isArray(parsed) ? parsed.slice(-MAX_HISTORY) : [];
+  } catch {
+    return [];
+  }
+}
+
+function syncHistoryToServer() {
+  if (ws && ws.readyState === 1) {
+    ws.send(JSON.stringify({type: 'history_sync', history: trackHistory}));
+  }
+}
+
+function saveHistory() {
+  try {
+    if (trackHistory.length > MAX_HISTORY) {
+      trackHistory = trackHistory.slice(-MAX_HISTORY);
+    }
+    localStorage.setItem(HISTORY_STORAGE_KEY, JSON.stringify(trackHistory));
+  } catch {}
+  syncHistoryToServer();
+}
+
+function pushToHistory(track) {
+  if (!track || !track.ratingKey) return;
+  const tail = trackHistory[trackHistory.length - 1];
+  if (tail && tail.ratingKey === track.ratingKey) return;
+  trackHistory.push({
+    ratingKey: track.ratingKey,
+    kind: track.kind || 'track',
+    title: track.title || 'Unknown Track',
+    artist: track.artist || '',
+    album: track.album || '',
+    subtitle: track.subtitle || '',
+    thumb: track.thumb || '',
+    stream_url: track.stream_url || '',
+  });
+  saveHistory();
+}
+
+function commitPendingSplice() {
+  if (historyPickIndex !== null) {
+    // Splice-remove any history items between the selected song and the end of history
+    trackHistory.splice(historyPickIndex + 1);
+    historyPickIndex = null;
+    saveHistory();
+  }
+}
+
+function notifyRemoteNowPlaying(track, playing) {
+  if (ws && ws.readyState === 1 && track) {
+    ws.send(JSON.stringify({type: 'now_playing', track, playing: !!playing}));
+  }
+}
+
+const SVG_PLAY = '<svg viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg>';
+const SVG_PAUSE = '<svg viewBox="0 0 24 24"><path d="M6 19h4V5H6v14zm8-14v14h4V5h-4z"/></svg>';
+
+function setActiveAudio(track, shouldPlay) {
+  if (!track) {
+    playBtn.innerHTML = SVG_PLAY;
+    return;
+  }
+  npTitle.textContent = track.title || 'Track';
+  npSub.textContent = track.subtitle || '';
+  if (track.thumb) npArt.src = track.thumb;
+
+  if (track.ratingKey !== curAudioKey) {
+    curAudioKey = track.ratingKey;
+    audio.src = track.stream_url;
+    audio.load();
+  }
+  if (shouldPlay) {
+    if (audio.paused) audio.play().catch(() => {});
+  } else {
+    if (!audio.paused) audio.pause();
+  }
+  playBtn.innerHTML = shouldPlay ? SVG_PAUSE : SVG_PLAY;
+}
+
+function selectHistoryTrack(idx) {
+  const trk = trackHistory[idx];
+  if (!trk) return;
+  // Do NOT splice yet — splice happens only when the queued song starts!
+  historyPickIndex = idx;
+  curState.playing = true;
+  setActiveAudio(trk, true);
+  notifyRemoteNowPlaying(trk, true);
+  renderLists(true);
+}
+
+function resumeQueueAt(index) {
+  const q = curState.queue || [];
+  if (!q.length) return;
+  const targetIdx = Math.max(0, Math.min(index, q.length - 1));
+  commitPendingSplice();
+  if (ws && ws.readyState === 1) {
+    ws.send(JSON.stringify({type: 'control', action: 'track_index', index: targetIdx}));
+  }
+}
+
+function getRecentSeedKeys() {
+  const keys = [];
+  for (const t of trackHistory) {
+    if (t && t.ratingKey) keys.push(String(t.ratingKey));
+  }
+  if (lastQueueTrack && lastQueueTrack.ratingKey) {
+    const k = String(lastQueueTrack.ratingKey);
+    if (keys[keys.length - 1] !== k) keys.push(k);
+  }
+  return keys.slice(-10);
+}
+
+function triggerAutoRadio() {
+  if (autoRadioPending || !ws || ws.readyState !== 1) return;
+  autoRadioPending = true;
+  const seeds = getRecentSeedKeys();
+  const qt = document.getElementById('queueTag');
+  if (qt) qt.textContent = 'Building Radio from recent tracks...';
+  ws.send(JSON.stringify({type: 'auto_radio', seeds}));
+  setTimeout(() => { autoRadioPending = false; }, 6000);
+}
+
+function jumpToHistory() {
+  if (trackHistory.length > 0) {
+    historySection.scrollIntoView({behavior: 'smooth', block: 'start'});
+  }
+}
+
+function handleNext() {
+  const q = curState.queue || [];
+  if (historyPickIndex !== null) {
+    // End of history pick -> start queued song & splice history after historyPickIndex
+    if (q.length) {
+      const nextIdx = (curState.current_index >= 0 && curState.current_index < q.length) ? curState.current_index : 0;
+      resumeQueueAt(nextIdx);
+    } else {
+      commitPendingSplice();
+      triggerAutoRadio();
+    }
+    return;
+  }
+  if (lastQueueTrack) pushToHistory(lastQueueTrack);
+  // If no future songs remain in the queue, start Auto Radio from last (up to) 10 songs
+  if (!q.length || curState.current_index >= q.length - 1) {
+    triggerAutoRadio();
+    return;
+  }
+  if (ws && ws.readyState === 1) {
+    ws.send(JSON.stringify({type: 'control', action: 'next'}));
+  }
+}
+
+function handlePrev() {
+  const q = curState.queue || [];
+  if (historyPickIndex !== null) {
+    if (historyPickIndex > 0) {
+      selectHistoryTrack(historyPickIndex - 1);
+    } else {
+      // Restart first history song
+      audio.currentTime = 0;
+      audio.play().catch(() => {});
+    }
+    return;
+  }
+  if (q.length && curState.current_index > 0) {
+    if (ws && ws.readyState === 1) {
+      ws.send(JSON.stringify({type: 'control', action: 'prev'}));
+    }
+  } else if (trackHistory.length > 0) {
+    // Step up from start of queue into most recent history track
+    selectHistoryTrack(trackHistory.length - 1);
+  }
+}
+
+function togglePlay() {
+  const nextPlaying = !curState.playing;
+  curState.playing = nextPlaying;
+  if (historyPickIndex !== null) {
+    const trk = trackHistory[historyPickIndex];
+    setActiveAudio(trk, nextPlaying);
+    notifyRemoteNowPlaying(trk, nextPlaying);
+  } else if (ws && ws.readyState === 1) {
+    ws.send(JSON.stringify({type: 'control', action: nextPlaying ? 'play' : 'pause'}));
+  }
+}
+
+audio.addEventListener('ended', () => {
+  handleNext();
+});
+
+function makeTrackRow(trk, opts) {
+  const row = document.createElement('div');
+  row.className = 'track-row ' + (opts.tappable ? 'tappable' : 'readonly')
+    + (opts.active ? ' active' : '')
+    + (opts.pendingSplice ? ' pending-splice' : '');
+  if (opts.id) row.dataset.rowId = opts.id;
+  if (opts.onClick) row.onclick = opts.onClick;
+
+  const img = document.createElement('img');
+  img.className = 'row-art';
+  if (trk.thumb) img.src = trk.thumb;
+  img.alt = '';
+
+  const meta = document.createElement('div');
+  meta.className = 'row-meta';
+  const t = document.createElement('div');
+  t.className = 'row-title';
+  t.textContent = trk.title || 'Unknown Track';
+  const s = document.createElement('div');
+  s.className = 'row-sub';
+  s.textContent = trk.subtitle || trk.artist || '';
+  meta.append(t, s);
+
+  row.append(img, meta);
+  if (opts.badge) {
+    const b = document.createElement('span');
+    b.className = 'row-badge' + (opts.badgeClass ? ' ' + opts.badgeClass : '');
+    b.textContent = opts.badge;
+    row.appendChild(b);
+  }
+  return row;
+}
+
+function renderLists(scrollToActive = false) {
+  // 1. History list (tappable, car-friendly)
+  const histJumpBtn = document.getElementById('histJumpBtn');
+  if (trackHistory.length > 0) {
+    historySection.style.display = 'block';
+    if (histJumpBtn) {
+      histJumpBtn.style.display = 'inline-block';
+      histJumpBtn.textContent = `History (${trackHistory.length})`;
+    }
+    historyCount.textContent = `${trackHistory.length} / ${MAX_HISTORY} · Tap to play`;
+    historyListEl.innerHTML = '';
+    trackHistory.forEach((trk, idx) => {
+      const isAct = historyPickIndex === idx;
+      const isAfterPick = historyPickIndex !== null && idx > historyPickIndex;
+      const row = makeTrackRow(trk, {
+        id: 'hist-' + idx,
+        tappable: true,
+        active: isAct,
+        pendingSplice: isAfterPick,
+        badge: isAct ? (curState.playing ? '▶ Playing' : '⏸ Paused') : null,
+        onClick: () => selectHistoryTrack(idx),
+      });
+      historyListEl.appendChild(row);
+    });
+  } else {
+    historySection.style.display = 'none';
+    if (histJumpBtn) histJumpBtn.style.display = 'none';
+  }
+
+  // 2. Queue list (read-only from remote)
+  const qt = document.getElementById('queueTag');
+  if (qt) {
+    qt.textContent = (curState.status_text || '').startsWith('Auto Radio')
+      ? 'Auto Radio · From last 10 songs'
+      : 'Read-only from Remote';
+  }
+  const q = curState.queue || [];
+  const qIdx = curState.current_index;
+  queueListEl.innerHTML = '';
+  if (!q.length) {
+    queueListEl.innerHTML = '<div class="empty">Select an artist, album, playlist, or radio on your phone to start playing.</div>';
+  } else {
+    q.forEach((trk, idx) => {
+      const isAct = historyPickIndex === null && idx === qIdx;
+      const isUpNextAfterPick = historyPickIndex !== null && idx === qIdx;
+      const row = makeTrackRow(trk, {
+        id: 'q-' + idx,
+        tappable: false,
+        active: isAct,
+        badge: isAct ? (curState.playing ? '▶ Playing' : '⏸ Paused') : (isUpNextAfterPick ? 'Up Next' : null),
+        badgeClass: isUpNextAfterPick ? 'history' : '',
+      });
+      queueListEl.appendChild(row);
+    });
+  }
+
+  const activeId = historyPickIndex !== null ? ('hist-' + historyPickIndex) : (qIdx >= 0 ? ('q-' + qIdx) : '');
+  if (activeId && (scrollToActive || activeId !== lastActiveId)) {
+    lastActiveId = activeId;
+    const el = document.querySelector(`[data-row-id="${activeId}"]`);
+    if (el) el.scrollIntoView({behavior: 'smooth', block: 'center'});
+  }
+}
+
+function render(st) {
+  autoRadioPending = false;
+  const prevState = curState;
+  curState = st || {};
+
+  // If server cleared override_track (e.g. remote picked a new album/radio or pressed Next/Prev),
+  // we are transitioning to a queued song -> commit any pending history splice now!
+  if (!curState.override_track) {
+    const q = curState.queue || [];
+    const curQ = (curState.current_index >= 0 && curState.current_index < q.length) ? q[curState.current_index] : null;
+    if (historyPickIndex !== null && curQ) {
+      commitPendingSplice();
+    } else if (
+      curQ &&
+      lastQueueTrack &&
+      lastQueueTrack.ratingKey !== curQ.ratingKey &&
+      prevState.current_index !== undefined &&
+      (curState.current_index > prevState.current_index || curState.queue !== prevState.queue)
+    ) {
+      pushToHistory(lastQueueTrack);
+    }
+    if (curQ) {
+      lastQueueTrack = curQ;
+      setActiveAudio(curQ, !!curState.playing);
+    } else {
+      setActiveAudio(null, false);
+    }
+  } else if (historyPickIndex !== null) {
+    const trk = trackHistory[historyPickIndex];
+    setActiveAudio(trk, !!curState.playing);
+  } else {
+    setActiveAudio(curState.override_track, !!curState.playing);
+  }
+
+  renderLists(false);
+}
+
+function connectWS() {
+  const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
+  const sep = tokQ ? '&' : '?';
+  ws = new WebSocket(proto + '//' + location.host + '/car/ws' + tokQ + sep + 'role=player');
+  ws.onopen = () => { wsBadge.textContent = 'Live'; syncHistoryToServer(); };
+  ws.onmessage = (e) => {
+    const msg = JSON.parse(e.data);
+    if (msg.type === 'state') render(msg.state);
+  };
+  ws.onclose = () => {
+    wsBadge.textContent = 'Reconnecting...';
+    setTimeout(connectWS, 2000);
+  };
+}
+
+async function startPairing() {
+  if (pairTimer) clearInterval(pairTimer);
+  lockEl.classList.remove('hidden');
+  qrStatus.textContent = 'Generating QR...';
+  const r = await fetch('/car/api/pair/new', {method: 'POST'});
+  const d = await r.json();
+  qrImg.src = '/car/api/pair/qr/' + encodeURIComponent(d.pair_id) + '?t=' + Date.now();
+  qrStatus.textContent = 'Waiting for iPhone scan...';
+  pairTimer = setInterval(async () => {
+    const sr = await fetch('/car/api/pair/status/' + encodeURIComponent(d.pair_id));
+    const sd = await sr.json();
+    if (sd.approved) {
+      clearInterval(pairTimer);
+      lockEl.classList.add('hidden');
+      connectWS();
+    } else if (sd.expired) {
+      startPairing();
+    }
+  }, 1500);
+}
+
+const SVG_FS_ENTER = '<svg viewBox="0 0 24 24"><path d="M7 14H5v5h5v-2H7v-3zm-2-4h2V7h3V5H5v5zm12 7h-3v2h5v-5h-2v3zM14 5v2h3v3h2V5h-5z"/></svg>';
+const SVG_FS_EXIT = '<svg viewBox="0 0 24 24"><path d="M5 16h3v3h2v-5H5v2zm3-8H5v2h5V5H8v3zm6 11h2v-3h3v-2h-5v5zm2-11V5h-2v5h5V8h-3z"/></svg>';
+
+function showToast(msg) {
+  const el = document.getElementById('toast');
+  if (!el) return;
+  el.textContent = msg;
+  el.classList.add('show');
+  clearTimeout(showToast._tm);
+  showToast._tm = setTimeout(() => el.classList.remove('show'), 3200);
+}
+
+function updateFsIcon() {
+  const btn = document.getElementById('fsBtn');
+  if (!btn) return;
+  const active = !!(document.fullscreenElement || document.webkitFullscreenElement);
+  btn.innerHTML = active ? SVG_FS_EXIT : SVG_FS_ENTER;
+}
+document.addEventListener('fullscreenchange', updateFsIcon);
+document.addEventListener('webkitfullscreenchange', updateFsIcon);
+
+async function toggleFullscreen() {
+  const docEl = document.documentElement;
+  if (document.fullscreenElement || document.webkitFullscreenElement) {
+    try {
+      if (document.exitFullscreen) await document.exitFullscreen();
+      else if (document.webkitExitFullscreen) document.webkitExitFullscreen();
+    } catch {}
+    return;
+  }
+
+  let entered = false;
+  try {
+    const req = docEl.requestFullscreen || docEl.webkitRequestFullscreen;
+    if (req) {
+      const res = req.call(docEl);
+      if (res && typeof res.then === 'function') {
+        await Promise.race([res.catch(() => {}), new Promise(r => setTimeout(r, 400))]);
+      } else {
+        await new Promise(r => setTimeout(r, 250));
+      }
+      entered = !!(document.fullscreenElement || document.webkitFullscreenElement);
+    }
+  } catch {
+    entered = false;
+  }
+
+  if (entered) {
+    updateFsIcon();
+    return;
+  }
+
+  // Fallback: Tesla YouTube fullscreen redirect trick
+  const lastTry = Number(sessionStorage.getItem('plexcast_fs_yt') || 0);
+  if (Date.now() - lastTry < 15000) {
+    showToast('Fullscreen unavailable in this browser');
+    return;
+  }
+  try {
+    sessionStorage.setItem('plexcast_fs_yt', String(Date.now()));
+    showToast('Native fullscreen blocked — trying YouTube redirect...');
+    const ytUrl = 'https://www.youtube.com/redirect?q=' + encodeURIComponent(location.href);
+    setTimeout(() => {
+      try {
+        window.location.assign(ytUrl);
+      } catch {
+        showToast('Fullscreen unavailable in this browser');
+      }
+    }, 350);
+    setTimeout(() => {
+      showToast('Fullscreen unavailable — redirect blocked');
+    }, 2000);
+  } catch {
+    showToast('Fullscreen unavailable in this browser');
+  }
+}
+
+(async () => {
+  renderLists(false);
+  const r = await fetch('/car/api/session' + tokQ);
+  const d = await r.json();
+  if (d.unlocked) {
+    lockEl.classList.add('hidden');
+    connectWS();
+  } else {
+    startPairing();
+  }
+})();
+</script>
+</body>
+</html>

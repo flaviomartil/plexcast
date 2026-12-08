@@ -1,0 +1,1467 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1">
+<meta name="theme-color" content="#0a0d13">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black">
+<link rel="manifest" href="/car/manifest.webmanifest">
+<link rel="icon" type="image/x-icon" href="/car/favicon.ico">
+<link rel="icon" type="image/png" sizes="32x32" href="/car/favicon-32x32.png">
+<link rel="icon" type="image/png" sizes="16x16" href="/car/favicon-16x16.png">
+<link rel="apple-touch-icon" sizes="180x180" href="/car/favicon-180x180.png">
+<script src="/car/jsQR.js"></script>
+<title>PlexCast</title>
+<style>
+  :root {
+    --bg: #0a0d13;
+    --surface: #131823;
+    --surface2: #1b2231;
+    --acc: #00d4ff;
+    --acc2: #1ed760;
+    --warn: #f59e0b;
+    --txt: #f8fafc;
+    --sub: #94a3b8;
+    --border: rgba(255,255,255,0.08);
+    --font: "Inter", -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent; }
+  body {
+    font-family: var(--font);
+    background: var(--bg);
+    color: var(--txt);
+    height: 100dvh;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    -webkit-font-smoothing: antialiased;
+  }
+  svg.ic {
+    width: 22px;
+    height: 22px;
+    fill: currentColor;
+    display: block;
+    flex-shrink: 0;
+  }
+  svg.ic.sm { width: 18px; height: 18px; }
+  svg.ic.lg { width: 26px; height: 26px; }
+  svg.ic.acc { color: var(--acc); }
+
+  /* Top bar: Hamburger menu + Search */
+  .topbar {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: calc(12px + env(safe-area-inset-top)) 14px 10px;
+    background: var(--bg);
+    border-bottom: 1px solid var(--border);
+    flex-shrink: 0;
+  }
+  .menu-btn {
+    position: relative;
+    width: 42px;
+    height: 42px;
+    border-radius: 12px;
+    border: 1px solid var(--border);
+    background: var(--surface);
+    color: var(--acc);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    flex-shrink: 0;
+  }
+  .status-dot {
+    position: absolute;
+    top: 7px;
+    right: 7px;
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: var(--warn);
+    box-shadow: 0 0 8px var(--warn);
+  }
+  .status-dot.connected {
+    background: var(--acc2);
+    box-shadow: 0 0 8px var(--acc2);
+  }
+  .search-wrap {
+    flex: 1;
+    position: relative;
+    display: flex;
+    align-items: center;
+  }
+  .search-wrap input {
+    width: 100%;
+    height: 42px;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 0 36px 0 38px;
+    color: var(--txt);
+    font-family: var(--font);
+    font-size: 14px;
+    font-weight: 500;
+    outline: none;
+  }
+  .search-wrap input:focus { border-color: var(--acc); }
+  .search-icon {
+    position: absolute;
+    left: 11px;
+    color: var(--acc);
+    pointer-events: none;
+    display: flex;
+  }
+  .search-clear {
+    position: absolute;
+    right: 6px;
+    background: none;
+    border: none;
+    color: var(--sub);
+    padding: 6px;
+    cursor: pointer;
+    display: none;
+  }
+
+  /* Main scrollable view */
+  main {
+    flex: 1;
+    overflow-y: auto;
+    -webkit-overflow-scrolling: touch;
+    padding: 14px 0 24px;
+  }
+  .shelf { margin-bottom: 22px; }
+  .shelf-title {
+    font-size: 18px;
+    font-weight: 700;
+    letter-spacing: -0.02em;
+    padding: 0 16px 10px;
+  }
+  .carousel {
+    display: flex;
+    gap: 12px;
+    overflow-x: auto;
+    padding: 0 16px;
+    scrollbar-width: none;
+    -webkit-overflow-scrolling: touch;
+  }
+  .carousel::-webkit-scrollbar { display: none; }
+
+  .card {
+    flex: 0 0 132px;
+    cursor: pointer;
+    transition: transform 0.12s ease;
+  }
+  .card:active { transform: scale(0.96); }
+  .card-art {
+    width: 132px;
+    height: 132px;
+    border-radius: 10px;
+    background: var(--surface2);
+    object-fit: cover;
+    display: block;
+    margin-bottom: 7px;
+  }
+  .card.artist .card-art { border-radius: 50%; }
+  .card-art-fallback {
+    width: 132px;
+    height: 132px;
+    border-radius: 10px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 30px;
+    font-weight: 700;
+    margin-bottom: 7px;
+    background: linear-gradient(135deg, #1b2e4b, #0f172a);
+    color: var(--acc);
+  }
+  .card.artist .card-art-fallback { border-radius: 50%; }
+  .card-t {
+    font-size: 13px;
+    font-weight: 600;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .card-s {
+    font-size: 11px;
+    color: var(--sub);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    margin-top: 2px;
+  }
+
+  /* Grid views */
+  .grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 14px;
+    padding: 0 16px;
+  }
+  .grid .card { flex: none; width: 100%; }
+  .grid .card-art, .grid .card-art-fallback {
+    width: 100%;
+    height: auto;
+    aspect-ratio: 1 / 1;
+  }
+
+  /* Radio / Genre tiles */
+  .radio-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+    padding: 0 16px 18px;
+  }
+  .radio-tile {
+    border-radius: 12px;
+    padding: 15px 14px;
+    min-height: 76px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    cursor: pointer;
+  }
+  .radio-tile:active { transform: scale(0.97); }
+  .radio-tile .rt-title { font-size: 15px; font-weight: 700; color: #fff; line-height: 1.2; }
+  .radio-tile .rt-sub {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    font-size: 11px;
+    color: rgba(255,255,255,0.86);
+    margin-top: 6px;
+    font-weight: 600;
+  }
+
+  /* Detail / Song List view (Albums, Artists, Playlists, Radios, History) */
+  .detail-wrap { padding: 0 16px 24px; }
+  .detail-back {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    color: var(--acc);
+    border-radius: 999px;
+    padding: 7px 14px 7px 10px;
+    font-family: var(--font);
+    font-size: 13px;
+    font-weight: 600;
+    cursor: pointer;
+    margin-bottom: 14px;
+  }
+  .detail-hero {
+    display: flex;
+    gap: 14px;
+    align-items: center;
+    margin-bottom: 14px;
+  }
+  .detail-art {
+    width: 88px;
+    height: 88px;
+    border-radius: 12px;
+    object-fit: cover;
+    background: var(--surface2);
+    flex-shrink: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    color: var(--acc);
+  }
+  .detail-meta { flex: 1; min-width: 0; }
+  .detail-title { font-size: 20px; font-weight: 700; letter-spacing: -0.02em; line-height: 1.2; }
+  .detail-sub { font-size: 13px; color: var(--sub); margin-top: 4px; }
+  .detail-actions {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 10px;
+    margin-bottom: 16px;
+  }
+  .act-btn {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 7px;
+    height: 44px;
+    border-radius: 12px;
+    font-family: var(--font);
+    font-size: 14px;
+    font-weight: 700;
+    cursor: pointer;
+    border: none;
+  }
+  .act-btn.primary {
+    background: linear-gradient(135deg, var(--acc), var(--acc2));
+    color: #04131c;
+  }
+  .act-btn.secondary {
+    background: var(--surface2);
+    border: 1px solid rgba(0,212,255,0.35);
+    color: var(--acc);
+  }
+  .song-list { display: flex; flex-direction: column; gap: 6px; }
+  .song-row {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 9px 10px;
+    border-radius: 12px;
+    background: var(--surface);
+    cursor: pointer;
+  }
+  .song-row:active { background: var(--surface2); }
+  .song-row img {
+    width: 44px;
+    height: 44px;
+    border-radius: 8px;
+    object-fit: cover;
+    background: var(--surface2);
+    flex-shrink: 0;
+  }
+  .song-row-txt { flex: 1; min-width: 0; }
+  .song-row-t { font-size: 14px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .song-row-s { font-size: 12px; color: var(--sub); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-top: 2px; }
+  .song-dur { font-size: 12px; color: var(--sub); font-variant-numeric: tabular-nums; flex-shrink: 0; }
+
+  .load-more {
+    display: block;
+    margin: 18px auto 6px;
+    padding: 10px 22px;
+    border-radius: 999px;
+    border: 1px solid var(--border);
+    background: var(--surface2);
+    color: var(--acc);
+    font-family: var(--font);
+    font-size: 13px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  .empty {
+    padding: 40px 24px;
+    text-align: center;
+    color: var(--sub);
+    font-size: 14px;
+  }
+
+  /* Mini Now-Playing bar */
+  .mini-np {
+    margin: 0 10px 6px;
+    background: var(--surface2);
+    border: 1px solid var(--border);
+    border-radius: 14px;
+    padding: 8px 10px;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    flex-shrink: 0;
+  }
+  .mini-np img {
+    width: 44px;
+    height: 44px;
+    border-radius: 8px;
+    object-fit: cover;
+    background: var(--surface);
+    flex-shrink: 0;
+  }
+  .mini-np-txt { flex: 1; min-width: 0; }
+  .mini-np-txt .t { font-size: 13px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .mini-np-txt .s { font-size: 11px; color: var(--sub); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .mini-np-btns { display: flex; gap: 6px; }
+  .mini-np-btns button {
+    width: 48px;
+    height: 42px;
+    border-radius: 11px;
+    border: none;
+    background: rgba(255,255,255,0.07);
+    color: var(--txt);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+  }
+  .mini-np-btns button svg.ic { width: 24px; height: 24px; }
+  .mini-np-btns button.play-main { color: var(--acc); background: rgba(0,212,255,0.14); }
+
+  /* Bottom tab bar */
+  nav.tabs {
+    display: grid;
+    grid-template-columns: repeat(5, 1fr);
+    background: rgba(10,13,19,0.97);
+    border-top: 1px solid var(--border);
+    padding: 6px 4px calc(8px + env(safe-area-inset-bottom));
+    flex-shrink: 0;
+  }
+  .tab-btn {
+    background: none;
+    border: none;
+    color: var(--sub);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 3px;
+    font-family: var(--font);
+    font-size: 10px;
+    font-weight: 600;
+    padding: 4px 0;
+    cursor: pointer;
+  }
+  .tab-btn.active { color: var(--acc); }
+
+  /* Hamburger Slide-out Drawer */
+  .drawer-backdrop {
+    position: fixed;
+    inset: 0;
+    background: rgba(0,0,0,0.62);
+    z-index: 40;
+    display: none;
+  }
+  .drawer-backdrop.open { display: block; }
+  .drawer {
+    position: fixed;
+    top: 0;
+    bottom: 0;
+    left: 0;
+    width: min(300px, 82vw);
+    background: var(--surface);
+    border-right: 1px solid var(--border);
+    z-index: 45;
+    transform: translateX(-100%);
+    transition: transform 0.2s ease;
+    padding: calc(18px + env(safe-area-inset-top)) 16px calc(24px + env(safe-area-inset-bottom));
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .drawer.open { transform: translateX(0); }
+  .drawer-hdr {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 4px 6px 14px;
+    border-bottom: 1px solid var(--border);
+    margin-bottom: 6px;
+  }
+  .drawer-hdr h2 { font-size: 18px; font-weight: 700; letter-spacing: -0.02em; }
+  .drawer-item {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    width: 100%;
+    padding: 13px 12px;
+    border-radius: 12px;
+    border: none;
+    background: transparent;
+    color: var(--txt);
+    font-family: var(--font);
+    font-size: 15px;
+    font-weight: 600;
+    cursor: pointer;
+    text-align: left;
+  }
+  .drawer-item:active { background: var(--surface2); }
+  .drawer-item .di-right {
+    margin-left: auto;
+    font-size: 11px;
+    font-weight: 700;
+    padding: 3px 9px;
+    border-radius: 999px;
+    background: var(--surface2);
+    color: var(--sub);
+  }
+  .drawer-item .di-right.ok { background: rgba(30,215,96,0.18); color: var(--acc2); }
+  .drawer-item .di-right.warn { background: rgba(245,158,11,0.18); color: var(--warn); }
+
+  /* Toast */
+  .toast {
+    position: fixed;
+    top: calc(64px + env(safe-area-inset-top));
+    left: 50%;
+    transform: translateX(-50%) translateY(-10px);
+    background: var(--acc);
+    color: #04131c;
+    font-size: 13px;
+    font-weight: 700;
+    padding: 9px 16px;
+    border-radius: 999px;
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 0.18s, transform 0.18s;
+    z-index: 60;
+    max-width: 90vw;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+
+  /* Full-screen Pairing Mode Overlay */
+  .pair-overlay {
+    position: fixed;
+    inset: 0;
+    background: rgba(8,11,18,0.98);
+    z-index: 50;
+    display: none;
+    flex-direction: column;
+    padding: calc(18px + env(safe-area-inset-top)) 20px calc(24px + env(safe-area-inset-bottom));
+    overflow-y: auto;
+  }
+  .pair-overlay.open { display: flex; }
+  .pair-hdr {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-bottom: 18px;
+  }
+  .pair-hdr h2 { font-size: 21px; font-weight: 700; }
+  .pair-close {
+    background: var(--surface2);
+    border: 1px solid var(--border);
+    color: var(--txt);
+    border-radius: 10px;
+    padding: 8px 14px;
+    font-family: var(--font);
+    font-size: 13px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  .pair-status-card {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 16px;
+    padding: 16px;
+    margin-bottom: 16px;
+    display: flex;
+    align-items: center;
+    gap: 12px;
+  }
+  .pair-status-card .dot {
+    width: 11px;
+    height: 11px;
+    border-radius: 50%;
+    background: var(--warn);
+    flex-shrink: 0;
+  }
+  .pair-status-card .dot.connected { background: var(--acc2); }
+  .pair-step {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 16px;
+    padding: 16px;
+    margin-bottom: 14px;
+  }
+  .pair-step-num {
+    font-size: 11px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.08em;
+    color: var(--acc);
+    margin-bottom: 6px;
+  }
+  .pair-step h3 { font-size: 16px; font-weight: 700; margin-bottom: 6px; }
+  .pair-step p { font-size: 13px; color: var(--sub); line-height: 1.45; margin-bottom: 12px; }
+  .btn-primary, .btn-secondary {
+    width: 100%;
+    padding: 13px 16px;
+    border-radius: 12px;
+    font-family: var(--font);
+    font-size: 14px;
+    font-weight: 700;
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+  }
+  .btn-primary {
+    border: none;
+    background: linear-gradient(135deg, var(--acc), var(--acc2));
+    color: #04131c;
+  }
+  .btn-secondary {
+    border: 1px solid var(--border);
+    background: var(--surface2);
+    color: var(--txt);
+    margin-top: 8px;
+  }
+  .pair-msg {
+    font-size: 13px;
+    color: var(--acc);
+    margin-top: 10px;
+    min-height: 18px;
+    text-align: center;
+  }
+  .qr-scanner-modal {
+    display: none;
+    position: fixed;
+    inset: 0;
+    z-index: 70;
+    background: rgba(6, 9, 15, 0.88);
+    backdrop-filter: blur(8px);
+    -webkit-backdrop-filter: blur(8px);
+    align-items: center;
+    justify-content: center;
+    padding: 20px;
+  }
+  .qr-scanner-modal.open { display: flex; }
+  .qr-scanner-card {
+    width: min(360px, 92vw);
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 20px;
+    padding: 16px;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    box-shadow: 0 20px 50px rgba(0, 0, 0, 0.65);
+  }
+  .qr-scanner-card h3 {
+    font-size: 16px;
+    font-weight: 700;
+    text-align: center;
+  }
+  .qr-video-wrap {
+    position: relative;
+    width: 100%;
+    aspect-ratio: 1 / 1;
+    border-radius: 14px;
+    overflow: hidden;
+    background: #000;
+  }
+  .qr-video-wrap video {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    display: block;
+  }
+  .qr-reticle {
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    width: 64%;
+    height: 64%;
+    transform: translate(-50%, -50%);
+    border: 2px solid var(--acc);
+    border-radius: 16px;
+    box-shadow: 0 0 0 9999px rgba(0,0,0,0.42);
+    pointer-events: none;
+  }
+</style>
+</head>
+<body>
+
+<div class="topbar">
+  <button id="menuBtn" class="menu-btn" onclick="openDrawer()" aria-label="Menu">
+    <svg class="ic" viewBox="0 0 24 24"><path d="M3 18h18v-2H3v2zm0-5h18v-2H3v2zm0-7v2h18V6H3z"/></svg>
+    <span id="pairDot" class="status-dot"></span>
+  </button>
+  <div class="search-wrap">
+    <span class="search-icon">
+      <svg class="ic sm" viewBox="0 0 24 24"><path d="M15.5 14h-.79l-.28-.27A6.471 6.471 0 0 0 16 9.5 6.5 6.5 0 1 0 9.5 16c1.61 0 3.09-.59 4.23-1.57l.27.28v.79l5 4.99L20.49 19l-4.99-5zm-6 0C7.01 14 5 11.99 5 9.5S7.01 5 9.5 5 14 7.01 14 9.5 11.99 14 9.5 14z"/></svg>
+    </span>
+    <input id="searchInput" type="search" placeholder="Artists, albums, songs, playlists..." oninput="onSearchInput(this.value)">
+    <button id="searchClear" class="search-clear" onclick="clearSearch()" aria-label="Clear">
+      <svg class="ic sm" viewBox="0 0 24 24"><path d="M19 6.41L17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>
+    </button>
+  </div>
+</div>
+
+<main id="content">
+  <div class="empty">Loading your Plex library...</div>
+</main>
+
+<div class="mini-np">
+  <img id="npArt" alt="">
+  <div class="mini-np-txt">
+    <div id="npTitle" class="t">Nothing playing</div>
+    <div id="npSub" class="s">Select music to play on Tesla</div>
+  </div>
+  <div class="mini-np-btns">
+    <button onclick="ctrl('prev')" aria-label="Previous">
+      <svg class="ic" viewBox="0 0 24 24"><path d="M6 6h2v12H6zm3.5 6l8.5 6V6z"/></svg>
+    </button>
+    <button id="playBtn" class="play-main" onclick="togglePlay()" aria-label="Play or Pause">
+      <svg class="ic" viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg>
+    </button>
+    <button onclick="ctrl('next')" aria-label="Next">
+      <svg class="ic" viewBox="0 0 24 24"><path d="M6 18l8.5-6L6 6v12zM16 6v12h2V6h-2z"/></svg>
+    </button>
+  </div>
+</div>
+
+<nav class="tabs">
+  <button class="tab-btn active" data-tab="home" onclick="switchTab('home')">
+    <svg class="ic" viewBox="0 0 24 24"><path d="M10 20v-6h4v6h5v-8h3L12 3 2 12h3v8z"/></svg>
+    Home
+  </button>
+  <button class="tab-btn" data-tab="artists" onclick="switchTab('artists')">
+    <svg class="ic" viewBox="0 0 24 24"><path d="M12 12c2.21 0 4-1.79 4-4s-1.79-4-4-4-4 1.79-4 4 1.79 4 4 4zm0 2c-2.67 0-8 1.34-8 4v2h16v-2c0-2.66-5.33-4-8-4z"/></svg>
+    Artists
+  </button>
+  <button class="tab-btn" data-tab="albums" onclick="switchTab('albums')">
+    <svg class="ic" viewBox="0 0 24 24"><path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm0 14.5c-2.49 0-4.5-2.01-4.5-4.5S9.51 7.5 12 7.5s4.5 2.01 4.5 4.5-2.01 4.5-4.5 4.5zm0-5.5c-.55 0-1 .45-1 1s.45 1 1 1 1-.45 1-1-.45-1-1-1z"/></svg>
+    Albums
+  </button>
+  <button class="tab-btn" data-tab="playlists" onclick="switchTab('playlists')">
+    <svg class="ic" viewBox="0 0 24 24"><path d="M4 10h12v2H4zm0-4h12v2H4zm0 8h8v2H4zm10 0v6l5-3z"/></svg>
+    Playlists
+  </button>
+  <button class="tab-btn" data-tab="radios" onclick="switchTab('radios')">
+    <svg class="ic" viewBox="0 0 24 24"><path d="M3.24 6.15C2.51 6.43 2 7.17 2 8v12c0 1.1.89 2 2 2h16c1.11 0 2-.9 2-2V8c0-1.11-.89-2-2-2H8.3l8.26-3.34L15.88 1 3.24 6.15zM7 20c-1.66 0-3-1.34-3-3s1.34-3 3-3 3 1.34 3 3-1.34 3-3 3zm13-8h-2v-2h-2v2H4V8h16v4z"/></svg>
+    Radios
+  </button>
+</nav>
+
+<!-- Hamburger Navigation Drawer -->
+<div id="drawerBackdrop" class="drawer-backdrop" onclick="closeDrawer()"></div>
+<aside id="drawer" class="drawer">
+  <div class="drawer-hdr">
+    <h2 style="display:flex;align-items:center;gap:9px;"><img src="/car/favicon-32x32.png" width="24" height="24" alt="" style="border-radius:6px;">PlexCast</h2>
+    <button class="pair-close" onclick="closeDrawer()">Close</button>
+  </div>
+  <button class="drawer-item" onclick="closeDrawer(); openHistoryView();">
+    <svg class="ic acc" viewBox="0 0 24 24"><path d="M13 3a9 9 0 0 0-9 9H1l3.89 3.89.07.14L9 12H6c0-3.87 3.13-7 7-7s7 3.13 7 7-3.13 7-7 7c-1.93 0-3.68-.79-4.94-2.06l-1.42 1.42A8.954 8.954 0 0 0 13 21a9 9 0 0 0 0-18zm-1 5v5l4.28 2.54.72-1.21-3.5-2.08V8H12z"/></svg>
+    <span>History</span>
+    <span id="drawerHistCount" class="di-right">0</span>
+  </button>
+  <button class="drawer-item" onclick="closeDrawer(); openPairing(true);">
+    <svg class="ic acc" viewBox="0 0 24 24"><path d="M18.92 6.01C18.72 5.42 18.16 5 17.5 5h-11c-.66 0-1.21.42-1.42 1.01L3 12v8c0 .55.45 1 1 1h1c.55 0 1-.45 1-1v-1h12v1c0 .55.45 1 1 1h1c.55 0 1-.45 1-1v-8l-2.08-5.99zM6.5 16c-.83 0-1.5-.67-1.5-1.5S5.67 13 6.5 13s1.5.67 1.5 1.5S7.33 16 6.5 16zm11 0c-.83 0-1.5-.67-1.5-1.5s.67-1.5 1.5-1.5 1.5.67 1.5 1.5-.67 1.5-1.5 1.5zM5 11l1.5-4.5h11L19 11H5z"/></svg>
+    <span>Tesla Pairing</span>
+    <span id="drawerPairStatus" class="di-right warn">Not Paired</span>
+  </button>
+  <button class="drawer-item" onclick="closeDrawer(); registerPasskey();">
+    <svg class="ic acc" viewBox="0 0 24 24"><path d="M17.81 4.47c-.08 0-.16-.02-.23-.06C15.66 3.42 14 3 12.01 3c-1.98 0-3.86.47-5.57 1.41-.24.13-.54.04-.68-.2-.13-.24-.04-.55.2-.68C7.82 2.52 9.86 2 12.01 2c2.13 0 3.99.47 6.03 1.52.25.13.34.43.21.67-.09.18-.26.28-.44.28zM3.5 9.72c-.1 0-.2-.03-.29-.09-.23-.16-.28-.47-.12-.7.99-1.4 2.25-2.5 3.75-3.27C9.98 4.04 14 4.03 17.15 5.65c1.5.77 2.76 1.86 3.75 3.25.16.22.11.54-.12.7-.23.16-.54.11-.7-.12-.9-1.26-2.04-2.25-3.39-2.94-2.87-1.47-6.54-1.47-9.4.01-1.36.7-2.5 1.7-3.4 2.96-.08.14-.23.21-.39.21zm6.25 12.07c-.13 0-.26-.05-.35-.15-.87-.87-1.34-1.43-2.01-2.64-.69-1.23-1.05-2.73-1.05-4.34 0-2.97 2.54-5.39 5.66-5.39s5.66 2.42 5.66 5.39c0 .28-.22.5-.5.5s-.5-.22-.5-.5c0-2.42-2.09-4.39-4.66-4.39-2.57 0-4.66 1.97-4.66 4.39 0 1.44.32 2.77.93 3.85.64 1.15 1.08 1.64 1.85 2.42.19.2.19.51 0 .71-.11.1-.24.15-.37.15zm7.17-1.85c-1.19 0-2.24-.3-3.1-.89-1.49-1.01-2.38-2.65-2.38-4.39 0-.28.22-.5.5-.5s.5.22.5.5c0 1.41.72 2.74 1.94 3.56.71.48 1.54.71 2.54.71.24 0 .64-.03 1.04-.1.27-.05.53.13.58.41.05.27-.13.53-.41.58-.57.11-1.07.12-1.21.12zM14.91 22c-.04 0-.09-.01-.13-.02-1.59-.44-2.63-1.03-3.72-2.1-1.4-1.39-2.17-3.24-2.17-5.22 0-1.62 1.38-2.94 3.08-2.94 1.7 0 3.08 1.32 3.08 2.94 0 1.07.93 1.94 2.08 1.94s2.08-.87 2.08-1.94c0-3.77-3.25-6.83-7.25-6.83-2.84 0-5.44 1.58-6.61 4.03-.39.81-.59 1.76-.59 2.8 0 .78.07 2.01.67 3.61.1.26-.03.55-.29.64-.26.1-.55-.04-.64-.29-.49-1.31-.73-2.61-.73-3.96 0-1.2.23-2.29.68-3.24 1.33-2.79 4.28-4.6 7.51-4.6 4.55 0 8.25 3.51 8.25 7.83 0 1.62-1.38 2.94-3.08 2.94s-3.08-1.32-3.08-2.94c0-1.07-.93-1.94-2.08-1.94s-2.08.87-2.08 1.94c0 1.71.66 3.31 1.87 4.51.95.94 1.86 1.46 3.27 1.85.27.07.42.35.35.61-.05.23-.26.38-.47.38z"/></svg>
+    <span>Face ID Passkey</span>
+    <span id="drawerPkStatus" class="di-right">Setup</span>
+  </button>
+</aside>
+
+<div id="toast" class="toast"></div>
+<canvas id="qrCanvas" style="display:none"></canvas>
+
+<div id="pairOverlay" class="pair-overlay">
+  <div class="pair-hdr">
+    <h2>Pair to Tesla</h2>
+    <button class="pair-close" onclick="closePairing()">Browse</button>
+  </div>
+
+  <div class="pair-status-card">
+    <span id="overlayDot" class="dot"></span>
+    <div>
+      <div id="overlayStatusTitle" style="font-weight:700;font-size:15px;">Tesla Not Paired</div>
+      <div id="overlayStatusSub" style="font-size:12px;color:var(--sub);">Send the player URL to your Tesla, then scan its QR code.</div>
+    </div>
+  </div>
+
+  <div id="pendingPairCard" class="pair-step" style="display:none;border-color:rgba(0,212,255,0.5);">
+    <div class="pair-step-num">QR Scanned</div>
+    <h3>Unlock Tesla Player</h3>
+    <p>Verify with Face ID Passkey to unlock your Tesla browser.</p>
+    <button class="btn-primary" onclick="approvePendingPair()">
+      <svg class="ic sm" viewBox="0 0 24 24"><path d="M12 17c1.1 0 2-.9 2-2s-.9-2-2-2-2 .9-2 2 .9 2 2 2zm6-9h-1V6c0-2.76-2.24-5-5-5S7 3.24 7 6h1.9c0-1.71 1.39-3.1 3.1-3.1s3.1 1.39 3.1 3.1v2H6c-1.1 0-2 .9-2 2v10c0 1.1.9 2 2 2h12c1.1 0 2-.9 2-2V10c0-1.1-.9-2-2-2zm0 12H6V10h12v10z"/></svg>
+      Unlock Tesla (Face ID)
+    </button>
+  </div>
+
+  <div class="pair-step">
+    <div class="pair-step-num">Step 1</div>
+    <h3>Open Player on Tesla</h3>
+    <p>Tap below and choose <strong>Tesla</strong> in the iOS Share sheet to launch the player directly in your car's browser.</p>
+    <button class="btn-primary" onclick="shareToTesla()">
+      <svg class="ic sm" viewBox="0 0 24 24"><path d="M18 16.08c-.76 0-1.44.3-1.96.77L8.91 12.7c.05-.23.09-.46.09-.7s-.04-.47-.09-.7l7.05-4.11c.54.5 1.25.81 2.04.81 1.66 0 3-1.34 3-3s-1.34-3-3-3-3 1.34-3 3c0 .24.04.47.09.7L8.04 9.81C7.5 9.31 6.79 9 6 9c-1.66 0-3 1.34-3 3s1.34 3 3 3c.79 0 1.5-.31 2.04-.81l7.12 4.16c-.05.21-.08.43-.08.65 0 1.61 1.31 2.92 2.92 2.92s2.92-1.31 2.92-2.92-1.31-2.92-2.92-2.92z"/></svg>
+      Send Player URL to Tesla
+    </button>
+    <button class="btn-secondary" onclick="copyPlayerUrl()">
+      <svg class="ic sm acc" viewBox="0 0 24 24"><path d="M16 1H4c-1.1 0-2 .9-2 2v14h2V3h12V1zm3 4H8c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h11c1.1 0 2-.9 2-2V7c0-1.1-.9-2-2-2zm0 16H8V7h11v14z"/></svg>
+      Copy Player URL
+    </button>
+  </div>
+
+  <div class="pair-step">
+    <div class="pair-step-num">Step 2</div>
+    <h3>Scan Tesla QR Code</h3>
+    <p>Scan the QR code on your Tesla screen right here to immediately trigger Face ID unlock.</p>
+    <button id="scanBtn" class="btn-secondary" style="margin-top:0;border-color:rgba(0,212,255,0.45);color:var(--acc);" onclick="startQrScanner()">
+      <svg class="ic sm" viewBox="0 0 24 24"><path d="M9.5 6.5v3h-3v-3h3M11 5H5v6h6V5zm-1.5 9.5v3h-3v-3h3M11 13H5v6h6v-6zm6.5-6.5v3h-3v-3h3M19 5h-6v6h6V5zm-6 8h1.5v1.5H13V13zm1.5 1.5H16V16h-1.5v-1.5zM16 13h1.5v1.5H16V13zm-3 3h1.5v1.5H13V16zm1.5 1.5H16V19h-1.5v-1.5zM16 16h1.5v1.5H16V16zm1.5-1.5H19V16h-1.5v-1.5zm0 3H19V19h-1.5v-1.5zM22 7h-2V4h-3V2h5v5zm0 15v-5h-2v3h-3v2h5zM2 22h5v-2H4v-3H2v5zM2 2v5h2V4h3V2H2z"/></svg>
+      Open QR Scanner
+    </button>
+    <button id="pkBtn" class="btn-secondary" onclick="registerPasskey()">Setup Face ID Passkey</button>
+  </div>
+
+  <div id="pairMsg" class="pair-msg"></div>
+</div>
+
+<!-- Centered QR Scanner Modal -->
+<div id="qrScannerBox" class="qr-scanner-modal" onclick="if(event.target===this)stopQrScanner()">
+  <div class="qr-scanner-card">
+    <h3>Point Camera at Tesla QR</h3>
+    <div class="qr-video-wrap">
+      <video id="qrVideo" playsinline muted></video>
+      <div class="qr-reticle"></div>
+    </div>
+    <button class="btn-secondary" style="margin-top:0;" onclick="stopQrScanner()">Cancel</button>
+  </div>
+</div>
+
+<script>
+const PLAYER_URL = location.origin + '/car/player';
+const tok = new URLSearchParams(location.search).get('token') || '';
+const tokQ = tok ? ('?token=' + encodeURIComponent(tok)) : '';
+const contentEl = document.getElementById('content');
+const pairOverlay = document.getElementById('pairOverlay');
+const pairDot = document.getElementById('pairDot');
+const overlayDot = document.getElementById('overlayDot');
+const overlayStatusTitle = document.getElementById('overlayStatusTitle');
+const overlayStatusSub = document.getElementById('overlayStatusSub');
+const drawerHistCount = document.getElementById('drawerHistCount');
+const drawerPairStatus = document.getElementById('drawerPairStatus');
+const drawerPkStatus = document.getElementById('drawerPkStatus');
+const pairMsg = document.getElementById('pairMsg');
+const pkBtn = document.getElementById('pkBtn');
+const searchInput = document.getElementById('searchInput');
+const searchClear = document.getElementById('searchClear');
+
+const SVG_PLAY = '<svg class="ic" viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg>';
+const SVG_PAUSE = '<svg class="ic" viewBox="0 0 24 24"><path d="M6 19h4V5H6v14zm8-14v14h4V5h-4z"/></svg>';
+const SVG_RADIO_SM = '<svg class="ic sm" viewBox="0 0 24 24"><path d="M3.24 6.15C2.51 6.43 2 7.17 2 8v12c0 1.1.89 2 2 2h16c1.11 0 2-.9 2-2V8c0-1.11-.89-2-2-2H8.3l8.26-3.34L15.88 1 3.24 6.15zM7 20c-1.66 0-3-1.34-3-3s1.34-3 3-3 3 1.34 3 3-1.34 3-3 3zm13-8h-2v-2h-2v2H4V8h16v4z"/></svg>';
+const SVG_BACK = '<svg class="ic sm" viewBox="0 0 24 24"><path d="M20 11H7.83l5.59-5.59L12 4l-8 8 8 8 1.41-1.41L7.83 13H20v-2z"/></svg>';
+const SVG_SHUFFLE = '<svg class="ic sm" viewBox="0 0 24 24"><path d="M10.59 9.17L5.41 4 4 5.41l5.17 5.17 1.42-1.41zM14.5 4l2.04 2.04L4 18.59 5.41 20 17.96 7.46 20 9.5V4h-5.5zm.33 9.41l-1.41 1.41 3.13 3.13L14.5 20H20v-5.5l-2.04 2.04-3.13-3.13z"/></svg>';
+const SVG_MUSIC_NOTE = '<svg class="ic lg" viewBox="0 0 24 24"><path d="M12 3v10.55c-.59-.34-1.27-.55-2-.55-2.21 0-4 1.79-4 4s1.79 4 4 4 4-1.79 4-4V7h4V3h-6z"/></svg>';
+const SVG_HISTORY = '<svg class="ic lg" viewBox="0 0 24 24"><path d="M13 3a9 9 0 0 0-9 9H1l3.89 3.89.07.14L9 12H6c0-3.87 3.13-7 7-7s7 3.13 7 7-3.13 7-7 7c-1.93 0-3.68-.79-4.94-2.06l-1.42 1.42A8.954 8.954 0 0 0 13 21a9 9 0 0 0 0-18zm-1 5v5l4.28 2.54.72-1.21-3.5-2.08V8H12z"/></svg>';
+
+let curState = {};
+let activeTab = 'home';
+let inHistoryView = false;
+let browseOffset = 0;
+let browseTotal = 0;
+let browseItems = [];
+let searchTimer = null;
+let autoPromptedPairing = false;
+let pendingPair = new URLSearchParams(location.search).get('pair') || '';
+
+const TILE_GRADIENTS = [
+  'linear-gradient(135deg,#0284c7,#1d4ed8)',
+  'linear-gradient(135deg,#059669,#065f46)',
+  'linear-gradient(135deg,#ea580c,#991b1b)',
+  'linear-gradient(135deg,#7c3aed,#4c1d95)',
+  'linear-gradient(135deg,#db2777,#831843)',
+  'linear-gradient(135deg,#0d9488,#115e59)',
+  'linear-gradient(135deg,#ca8a04,#854d0e)',
+  'linear-gradient(135deg,#4f46e5,#312e81)',
+];
+
+const b64uToBuf = (s) => {
+  const pad = '='.repeat((4 - s.length % 4) % 4);
+  const b = atob((s + pad).replace(/-/g, '+').replace(/_/g, '/'));
+  return Uint8Array.from(b, c => c.charCodeAt(0)).buffer;
+};
+const bufToB64u = (buf) => btoa(String.fromCharCode(...new Uint8Array(buf))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+
+function fmtDur(ms) {
+  if (!ms) return '';
+  const s = Math.floor(ms / 1000);
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+}
+
+function showToast(text) {
+  const t = document.getElementById('toast');
+  t.textContent = text;
+  t.classList.add('show');
+  clearTimeout(showToast._tm);
+  showToast._tm = setTimeout(() => t.classList.remove('show'), 2200);
+}
+
+function openDrawer() {
+  document.getElementById('drawer').classList.add('open');
+  document.getElementById('drawerBackdrop').classList.add('open');
+}
+function closeDrawer() {
+  document.getElementById('drawer').classList.remove('open');
+  document.getElementById('drawerBackdrop').classList.remove('open');
+}
+
+function openPairing(manual = false) {
+  pairOverlay.classList.add('open');
+  if (manual) pairMsg.textContent = '';
+}
+function closePairing() {
+  stopQrScanner();
+  pairOverlay.classList.remove('open');
+}
+
+function updateConnectionUI(connected) {
+  pairDot.classList.toggle('connected', !!connected);
+  overlayDot.classList.toggle('connected', !!connected);
+  drawerPairStatus.textContent = connected ? 'Connected' : 'Not Paired';
+  drawerPairStatus.className = 'di-right ' + (connected ? 'ok' : 'warn');
+  if (connected) {
+    overlayStatusTitle.textContent = 'Tesla Connected';
+    overlayStatusSub.textContent = 'Your car player is live. Browse and play anything from Plex.';
+    if (!pendingPair && pairOverlay.classList.contains('open') && autoPromptedPairing) {
+      closePairing();
+      showToast('Tesla connected');
+    }
+  } else {
+    overlayStatusTitle.textContent = 'Tesla Not Paired';
+    overlayStatusSub.textContent = 'Send the player URL to your Tesla, then scan its QR code.';
+  }
+}
+
+function renderState(st) {
+  curState = st || {};
+  const connected = !!curState.player_connected;
+  updateConnectionUI(connected);
+
+  const histLen = (curState.history || []).length;
+  drawerHistCount.textContent = String(histLen);
+  if (inHistoryView) renderHistoryTracks();
+
+  if (!autoPromptedPairing) {
+    autoPromptedPairing = true;
+    if (!connected || pendingPair) {
+      openPairing(false);
+    }
+  }
+
+  const cur = curState.override_track || ((curState.queue && curState.current_index >= 0) ? curState.queue[curState.current_index] : null);
+  document.getElementById('npTitle').textContent = cur ? cur.title : 'Nothing playing';
+  document.getElementById('npSub').textContent = cur ? (cur.subtitle || '') : (connected ? 'Tesla ready' : 'Open menu to pair Tesla');
+  if (cur && cur.thumb) document.getElementById('npArt').src = cur.thumb;
+  document.getElementById('playBtn').innerHTML = curState.playing ? SVG_PAUSE : SVG_PLAY;
+}
+
+function makeCard(item) {
+  const c = document.createElement('div');
+  c.className = 'card' + (item.kind === 'artist' ? ' artist' : '');
+  c.onclick = () => onSelectItem(item);
+  if (item.thumb) {
+    const img = document.createElement('img');
+    img.className = 'card-art';
+    img.loading = 'lazy';
+    img.src = item.thumb;
+    img.alt = item.title || '';
+    c.appendChild(img);
+  } else {
+    const fb = document.createElement('div');
+    fb.className = 'card-art-fallback';
+    fb.innerHTML = item.kind === 'station' ? SVG_RADIO_SM : SVG_MUSIC_NOTE;
+    c.appendChild(fb);
+  }
+  const t = document.createElement('div');
+  t.className = 'card-t';
+  t.textContent = item.title || 'Untitled';
+  const s = document.createElement('div');
+  s.className = 'card-s';
+  s.textContent = item.subtitle || item.kind || '';
+  c.append(t, s);
+  return c;
+}
+
+function onSelectItem(item) {
+  if (item.kind === 'track') {
+    playPayload({ratingKey: item.ratingKey, kind: 'track', title: item.title});
+  } else {
+    openDetailView(item);
+  }
+}
+
+async function playPayload(payload) {
+  showToast('Starting ' + (payload.title || 'playback') + '...');
+  try {
+    const r = await fetch('/car/api/play' + tokQ, {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify(payload),
+    });
+    if (!r.ok) {
+      const d = await r.json().catch(() => ({}));
+      showToast(d.detail || 'Could not play item');
+      return;
+    }
+    const data = await r.json();
+    if (data.state) renderState(data.state);
+    showToast('Playing ' + (payload.title || 'queue'));
+  } catch (e) {
+    showToast('Play failed: ' + e.message);
+  }
+}
+
+async function openDetailView(item) {
+  inHistoryView = false;
+  contentEl.scrollTop = 0;
+  contentEl.innerHTML = '<div class="empty">Loading tracks...</div>';
+  const sep = tokQ ? '&' : '?';
+  const r = await fetch(`/car/api/detail${tokQ}${sep}ratingKey=${encodeURIComponent(item.ratingKey)}&kind=${encodeURIComponent(item.kind)}`);
+  const d = await r.json();
+  const tracks = d.tracks || [];
+  renderDetailList({
+    title: item.title || 'Tracks',
+    subtitle: `${item.subtitle || item.kind} · ${tracks.length} tracks`,
+    thumb: item.thumb || '',
+    fallbackIcon: (item.kind === 'station' || item.kind === 'genre') ? SVG_RADIO_SM : SVG_MUSIC_NOTE,
+    tracks,
+    onBack: () => {
+      const q = searchInput.value.trim();
+      if (q) runSearch(q);
+      else switchTab(activeTab);
+    },
+  });
+}
+
+function openHistoryView() {
+  inHistoryView = true;
+  contentEl.scrollTop = 0;
+  renderHistoryTracks();
+}
+
+function renderHistoryTracks() {
+  const hist = (curState.history || []).slice().reverse();
+  renderDetailList({
+    title: 'History',
+    subtitle: `${hist.length} recently played tracks on Tesla`,
+    thumb: '',
+    fallbackIcon: SVG_HISTORY,
+    tracks: hist,
+    onBack: () => { inHistoryView = false; switchTab(activeTab); },
+  });
+}
+
+function renderDetailList(cfg) {
+  contentEl.innerHTML = '';
+  const wrap = document.createElement('div');
+  wrap.className = 'detail-wrap';
+
+  const back = document.createElement('button');
+  back.className = 'detail-back';
+  back.innerHTML = `${SVG_BACK} Back`;
+  back.onclick = cfg.onBack;
+  wrap.appendChild(back);
+
+  const hero = document.createElement('div');
+  hero.className = 'detail-hero';
+  if (cfg.thumb) {
+    const img = document.createElement('img');
+    img.className = 'detail-art';
+    img.src = cfg.thumb;
+    hero.appendChild(img);
+  } else {
+    const fb = document.createElement('div');
+    fb.className = 'detail-art';
+    fb.innerHTML = cfg.fallbackIcon || SVG_MUSIC_NOTE;
+    hero.appendChild(fb);
+  }
+  const meta = document.createElement('div');
+  meta.className = 'detail-meta';
+  meta.innerHTML = `<div class="detail-title"></div><div class="detail-sub"></div>`;
+  meta.querySelector('.detail-title').textContent = cfg.title;
+  meta.querySelector('.detail-sub').textContent = cfg.subtitle;
+  hero.appendChild(meta);
+  wrap.appendChild(hero);
+
+  if (cfg.tracks.length > 0) {
+    const acts = document.createElement('div');
+    acts.className = 'detail-actions';
+
+    const bAll = document.createElement('button');
+    bAll.className = 'act-btn primary';
+    bAll.innerHTML = `${SVG_PLAY} Play All`;
+    bAll.onclick = () => playPayload({tracks: cfg.tracks, shuffle: false, start_index: 0, title: cfg.title});
+
+    const bShuf = document.createElement('button');
+    bShuf.className = 'act-btn secondary';
+    bShuf.innerHTML = `${SVG_SHUFFLE} Play All Shuffled`;
+    bShuf.onclick = () => playPayload({tracks: cfg.tracks, shuffle: true, title: cfg.title + ' (Shuffled)'});
+
+    acts.append(bAll, bShuf);
+    wrap.appendChild(acts);
+
+    const list = document.createElement('div');
+    list.className = 'song-list';
+    cfg.tracks.forEach((trk, idx) => {
+      const row = document.createElement('div');
+      row.className = 'song-row';
+      row.onclick = () => playPayload({tracks: [trk], shuffle: false, start_index: 0, title: trk.title});
+
+      const img = document.createElement('img');
+      if (trk.thumb) img.src = trk.thumb;
+      img.loading = 'lazy';
+      img.alt = '';
+
+      const txt = document.createElement('div');
+      txt.className = 'song-row-txt';
+      const tt = document.createElement('div'); tt.className = 'song-row-t'; tt.textContent = trk.title || 'Track';
+      const ts = document.createElement('div'); ts.className = 'song-row-s'; ts.textContent = trk.subtitle || trk.artist || '';
+      txt.append(tt, ts);
+
+      const dur = document.createElement('div');
+      dur.className = 'song-dur';
+      dur.textContent = fmtDur(trk.duration_ms);
+
+      row.append(img, txt, dur);
+      list.appendChild(row);
+    });
+    wrap.appendChild(list);
+  } else {
+    const emp = document.createElement('div');
+    emp.className = 'empty';
+    emp.textContent = 'No tracks yet.';
+    wrap.appendChild(emp);
+  }
+
+  contentEl.appendChild(wrap);
+}
+
+async function ctrl(action) {
+  await fetch('/car/api/control' + tokQ, {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({action}),
+  });
+}
+function togglePlay() { ctrl(curState.playing ? 'pause' : 'play'); }
+
+async function loadHome() {
+  inHistoryView = false;
+  contentEl.innerHTML = '<div class="empty">Loading shelves...</div>';
+  const r = await fetch('/car/api/home' + tokQ);
+  const d = await r.json();
+  contentEl.innerHTML = '';
+  for (const sh of (d.shelves || [])) {
+    const sec = document.createElement('section');
+    sec.className = 'shelf';
+    const h = document.createElement('div');
+    h.className = 'shelf-title';
+    h.textContent = sh.title;
+    const row = document.createElement('div');
+    row.className = 'carousel';
+    for (const it of sh.items) row.appendChild(makeCard(it));
+    sec.append(h, row);
+    contentEl.appendChild(sec);
+  }
+  if (!contentEl.children.length) contentEl.innerHTML = '<div class="empty">No shelves found.</div>';
+}
+
+async function loadBrowse(tab, append = false) {
+  inHistoryView = false;
+  if (!append) {
+    browseOffset = 0;
+    browseItems = [];
+    contentEl.innerHTML = '<div class="empty">Loading ' + tab + '...</div>';
+  }
+  const sep = tokQ ? '&' : '?';
+  const r = await fetch(`/car/api/browse${tokQ}${sep}tab=${tab}&start=${browseOffset}&size=60`);
+  const d = await r.json();
+
+  if (tab === 'radios') {
+    contentEl.innerHTML = '';
+    if (d.stations && d.stations.length) {
+      const h1 = document.createElement('div');
+      h1.className = 'shelf-title';
+      h1.textContent = 'Plexamp Stations';
+      const g1 = document.createElement('div');
+      g1.className = 'radio-grid';
+      d.stations.forEach((st, idx) => {
+        const tile = document.createElement('div');
+        tile.className = 'radio-tile';
+        tile.style.background = TILE_GRADIENTS[idx % TILE_GRADIENTS.length];
+        tile.onclick = () => openDetailView(st);
+        tile.innerHTML = `<div class="rt-title"></div><div class="rt-sub">${SVG_RADIO_SM} Station</div>`;
+        tile.querySelector('.rt-title').textContent = st.title;
+        g1.appendChild(tile);
+      });
+      contentEl.append(h1, g1);
+    }
+    if (d.genres && d.genres.length) {
+      const h2 = document.createElement('div');
+      h2.className = 'shelf-title';
+      h2.textContent = 'Genre Radios';
+      const g2 = document.createElement('div');
+      g2.className = 'radio-grid';
+      d.genres.forEach((gn, idx) => {
+        const tile = document.createElement('div');
+        tile.className = 'radio-tile';
+        tile.style.background = TILE_GRADIENTS[(idx + 3) % TILE_GRADIENTS.length];
+        tile.onclick = () => openDetailView(gn);
+        tile.innerHTML = `<div class="rt-title"></div><div class="rt-sub">${SVG_RADIO_SM} Genre Radio</div>`;
+        tile.querySelector('.rt-title').textContent = gn.title;
+        g2.appendChild(tile);
+      });
+      contentEl.append(h2, g2);
+    }
+    return;
+  }
+
+  browseTotal = d.total || 0;
+  browseItems = browseItems.concat(d.items || []);
+  browseOffset = browseItems.length;
+
+  contentEl.innerHTML = '';
+  if (!browseItems.length) {
+    contentEl.innerHTML = `<div class="empty">No ${tab} found in Plex.</div>`;
+    return;
+  }
+  const title = document.createElement('div');
+  title.className = 'shelf-title';
+  title.textContent = tab.charAt(0).toUpperCase() + tab.slice(1) + ` (${browseTotal})`;
+  const grid = document.createElement('div');
+  grid.className = 'grid';
+  for (const it of browseItems) grid.appendChild(makeCard(it));
+  contentEl.append(title, grid);
+
+  if (browseItems.length < browseTotal) {
+    const more = document.createElement('button');
+    more.className = 'load-more';
+    more.textContent = `Load more (${browseItems.length} / ${browseTotal})`;
+    more.onclick = () => loadBrowse(tab, true);
+    contentEl.appendChild(more);
+  }
+}
+
+function switchTab(tab) {
+  inHistoryView = false;
+  activeTab = tab;
+  searchInput.value = '';
+  searchClear.style.display = 'none';
+  document.querySelectorAll('.tab-btn').forEach(b => b.classList.toggle('active', b.dataset.tab === tab));
+  contentEl.scrollTop = 0;
+  if (tab === 'home') loadHome();
+  else loadBrowse(tab);
+}
+
+function onSearchInput(val) {
+  searchClear.style.display = val ? 'flex' : 'none';
+  clearTimeout(searchTimer);
+  const q = val.trim();
+  if (!q) { switchTab(activeTab); return; }
+  searchTimer = setTimeout(() => runSearch(q), 260);
+}
+
+function clearSearch() {
+  searchInput.value = '';
+  searchClear.style.display = 'none';
+  switchTab(activeTab);
+}
+
+async function runSearch(q) {
+  inHistoryView = false;
+  contentEl.innerHTML = '<div class="empty">Searching...</div>';
+  const sep = tokQ ? '&' : '?';
+  const r = await fetch(`/car/api/search${tokQ}${sep}q=${encodeURIComponent(q)}`);
+  const d = await r.json();
+  contentEl.innerHTML = '';
+  const items = d.items || [];
+  if (!items.length) {
+    contentEl.innerHTML = `<div class="empty">No results for "${q}"</div>`;
+    return;
+  }
+  const title = document.createElement('div');
+  title.className = 'shelf-title';
+  title.textContent = `Results for "${q}"`;
+  const grid = document.createElement('div');
+  grid.className = 'grid';
+  for (const it of items) grid.appendChild(makeCard(it));
+  contentEl.append(title, grid);
+}
+
+/* Pairing & Passkey */
+async function shareToTesla() {
+  if (navigator.share) {
+    try {
+      await navigator.share({title: 'PlexCast Player', text: 'Open PlexCast in Tesla', url: PLAYER_URL});
+      pairMsg.textContent = 'Sent! Now open the QR Scanner below.';
+      return;
+    } catch (e) {
+      if (e.name === 'AbortError') return;
+    }
+  }
+  copyPlayerUrl();
+}
+
+async function copyPlayerUrl() {
+  try {
+    await navigator.clipboard.writeText(PLAYER_URL);
+    pairMsg.textContent = 'Copied ' + PLAYER_URL;
+  } catch {
+    pairMsg.textContent = PLAYER_URL;
+  }
+}
+
+async function refreshPasskeyBadge() {
+  try {
+    const r = await fetch('/car/api/passkey/status' + tokQ);
+    const d = await r.json();
+    pkBtn.textContent = d.registered ? 'Face ID Passkey Active' : 'Setup Face ID Passkey';
+    drawerPkStatus.textContent = d.registered ? 'Active' : 'Setup';
+    drawerPkStatus.className = 'di-right' + (d.registered ? ' ok' : '');
+  } catch {}
+}
+
+async function registerPasskey() {
+  try {
+    const optR = await fetch('/car/api/passkey/register/options', {method: 'POST'});
+    if (!optR.ok) { showToast('Connect over WireGuard or home Wi-Fi'); return; }
+    const opts = await optR.json();
+    opts.challenge = b64uToBuf(opts.challenge);
+    opts.user.id = b64uToBuf(opts.user.id);
+    if (opts.excludeCredentials) opts.excludeCredentials.forEach(c => c.id = b64uToBuf(c.id));
+    const cred = await navigator.credentials.create({publicKey: opts});
+    const body = {
+      id: cred.id,
+      rawId: bufToB64u(cred.rawId),
+      type: cred.type,
+      response: {
+        attestationObject: bufToB64u(cred.response.attestationObject),
+        clientDataJSON: bufToB64u(cred.response.clientDataJSON),
+      },
+    };
+    const verR = await fetch('/car/api/passkey/register/verify', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify(body),
+    });
+    const ver = await verR.json();
+    if (ver.registered) {
+      pairMsg.textContent = 'Face ID Passkey registered!';
+      showToast('Face ID Passkey active');
+      refreshPasskeyBadge();
+    }
+  } catch (e) {
+    pairMsg.textContent = 'Passkey cancelled or failed: ' + e.message;
+  }
+}
+
+async function getPasskeyAssertion() {
+  const optR = await fetch('/car/api/passkey/auth/options', {method: 'POST'});
+  if (!optR.ok) throw new Error('Connect over WireGuard or home Wi-Fi to unlock.');
+  const opts = await optR.json();
+  if (!opts.required) return '';
+  opts.challenge = b64uToBuf(opts.challenge);
+  opts.allowCredentials.forEach(c => c.id = b64uToBuf(c.id));
+  const ass = await navigator.credentials.get({publicKey: opts});
+  return JSON.stringify({
+    id: ass.id,
+    rawId: bufToB64u(ass.rawId),
+    type: ass.type,
+    response: {
+      authenticatorData: bufToB64u(ass.response.authenticatorData),
+      clientDataJSON: bufToB64u(ass.response.clientDataJSON),
+      signature: bufToB64u(ass.response.signature),
+      userHandle: ass.response.userHandle ? bufToB64u(ass.response.userHandle) : null,
+    },
+  });
+}
+
+if (pendingPair) {
+  history.replaceState(null, '', '/car/remote' + tokQ);
+  openPairing(false);
+  approvePendingPair();
+}
+
+async function approvePendingPair() {
+  if (!pendingPair) return;
+  pairMsg.textContent = 'QR scanned — verifying Face ID...';
+  try {
+    const assertion = await getPasskeyAssertion();
+    const r = await fetch('/car/api/pair/approve', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({pair: pendingPair, assertion}),
+    });
+    const d = await r.json();
+    if (r.ok) {
+      pendingPair = '';
+      document.getElementById('pendingPairCard').style.display = 'none';
+      pairMsg.textContent = d.message || 'Tesla unlocked!';
+      showToast('Tesla unlocked');
+      setTimeout(() => closePairing(), 800);
+    } else {
+      document.getElementById('pendingPairCard').style.display = 'block';
+      pairMsg.textContent = d.detail || 'Unlock failed.';
+    }
+  } catch (e) {
+    const card = document.getElementById('pendingPairCard');
+    card.style.display = 'block';
+    card.scrollIntoView({behavior: 'smooth', block: 'center'});
+    pairMsg.textContent = 'Tap Unlock Tesla (Face ID) to confirm.';
+  }
+}
+
+let qrStream = null;
+let qrRaf = null;
+
+function stopQrScanner() {
+  if (qrRaf) { cancelAnimationFrame(qrRaf); qrRaf = null; }
+  if (qrStream) { qrStream.getTracks().forEach(t => t.stop()); qrStream = null; }
+  const box = document.getElementById('qrScannerBox');
+  const video = document.getElementById('qrVideo');
+  if (video) video.srcObject = null;
+  if (box) box.classList.remove('open');
+}
+
+async function startQrScanner() {
+  stopQrScanner();
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+    pairMsg.textContent = 'Camera API unavailable — use iPhone Camera on the Tesla QR.';
+    return;
+  }
+  const box = document.getElementById('qrScannerBox');
+  const video = document.getElementById('qrVideo');
+  const canvas = document.getElementById('qrCanvas');
+  const ctx = canvas.getContext('2d', {willReadFrequently: true});
+  pairMsg.textContent = 'Point camera at the Tesla QR code...';
+  try {
+    qrStream = await navigator.mediaDevices.getUserMedia({
+      video: {facingMode: {ideal: 'environment'}},
+      audio: false,
+    });
+    video.srcObject = qrStream;
+    await video.play();
+    box.classList.add('open');
+    let lastScan = 0;
+    const tick = (ts) => {
+      if (!qrStream) return;
+      if (ts - lastScan > 130 && video.readyState === video.HAVE_ENOUGH_DATA) {
+        lastScan = ts;
+        const scale = Math.min(1, 480 / (video.videoWidth || 480));
+        const w = Math.floor((video.videoWidth || 480) * scale);
+        const h = Math.floor((video.videoHeight || 480) * scale);
+        if (w > 0 && h > 0) {
+          canvas.width = w;
+          canvas.height = h;
+          ctx.drawImage(video, 0, 0, w, h);
+          const imgData = ctx.getImageData(0, 0, w, h);
+          const code = window.jsQR ? window.jsQR(imgData.data, w, h, {inversionAttempts: 'dontInvert'}) : null;
+          if (code && code.data && (code.data.includes('pair=') || code.data.startsWith('CARDJ:'))) {
+            stopQrScanner();
+            pendingPair = code.data;
+            approvePendingPair();
+            return;
+          }
+        }
+      }
+      qrRaf = requestAnimationFrame(tick);
+    };
+    qrRaf = requestAnimationFrame(tick);
+  } catch (e) {
+    pairMsg.textContent = 'Camera error: ' + e.message;
+  }
+}
+
+function connectWS() {
+  const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
+  const ws = new WebSocket(proto + '//' + location.host + '/car/ws' + tokQ);
+  ws.onmessage = (e) => {
+    const msg = JSON.parse(e.data);
+    if (msg.type === 'state') renderState(msg.state);
+  };
+  ws.onclose = () => setTimeout(connectWS, 2000);
+}
+
+connectWS();
+refreshPasskeyBadge();
+loadHome();
+</script>
+</body>
+</html>
