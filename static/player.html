@@ -2358,48 +2358,87 @@ function isNativeFullscreen() {
   return !!(document.fullscreenElement || document.webkitFullscreenElement);
 }
 
+function isScreenFilled() {
+  const sw = window.screen ? window.screen.width : 0;
+  const sh = window.screen ? window.screen.height : 0;
+  if (!sw || !sh) return false;
+  return window.innerWidth >= sw - 40 && window.innerHeight >= sh - 80;
+}
+
+let nativeFsVerified = false;
+
 function updateFsIcon() {
   const btn = document.getElementById('fsBtn');
   if (!btn) return;
-  btn.innerHTML = isNativeFullscreen() ? SVG_FS_EXIT : SVG_FS_ENTER;
+  if (!isNativeFullscreen()) nativeFsVerified = false;
+  btn.innerHTML = (nativeFsVerified || isScreenFilled()) ? SVG_FS_EXIT : SVG_FS_ENTER;
 }
 document.addEventListener('fullscreenchange', updateFsIcon);
 document.addEventListener('webkitfullscreenchange', updateFsIcon);
+window.addEventListener('resize', updateFsIcon);
 
 async function toggleFullscreen() {
   const docEl = document.documentElement;
-  if (isNativeFullscreen()) {
+  const prevW = window.innerWidth;
+  const prevH = window.innerHeight;
+
+  if (isNativeFullscreen() && (nativeFsVerified || isScreenFilled())) {
     try {
       if (document.exitFullscreen) await document.exitFullscreen();
       else if (document.webkitExitFullscreen) document.webkitExitFullscreen();
     } catch {}
+    nativeFsVerified = false;
     updateFsIcon();
     return;
   }
+
+  if (isScreenFilled()) {
+    showToast(`Already fullscreen (${prevW}×${prevH})`);
+    updateFsIcon();
+    return;
+  }
+
   let entered = false;
   try {
     const req = docEl.requestFullscreen || docEl.webkitRequestFullscreen;
     if (req) {
       const res = req.call(docEl);
       if (res && typeof res.then === 'function') {
-        await Promise.race([res.catch(() => {}), new Promise(r => setTimeout(r, 350))]);
+        await Promise.race([res.catch(() => {}), new Promise(r => setTimeout(r, 400))]);
       } else {
-        await new Promise(r => setTimeout(r, 250));
+        await new Promise(r => setTimeout(r, 350));
       }
-      entered = isNativeFullscreen();
+      // Give layout a moment to reflect any real viewport resize
+      await new Promise(r => setTimeout(r, 150));
+      const grew = (window.innerWidth > prevW + 20) || (window.innerHeight > prevH + 20);
+      entered = isNativeFullscreen() && (grew || isScreenFilled());
     }
   } catch {
     entered = false;
   }
+
   if (entered) {
+    nativeFsVerified = true;
     updateFsIcon();
     showToast(`Fullscreen active (${window.innerWidth}×${window.innerHeight})`);
     return;
   }
+
+  // Tesla's Chromium often reports fullscreenElement without actually resizing the pane;
+  // clear that fake DOM fullscreen state before falling back to YouTube redirect.
+  if (isNativeFullscreen()) {
+    try {
+      if (document.exitFullscreen) await document.exitFullscreen();
+      else if (document.webkitExitFullscreen) document.webkitExitFullscreen();
+    } catch {}
+  }
+  nativeFsVerified = false;
+  updateFsIcon();
+
   const dims = `${window.innerWidth}×${window.innerHeight}`;
   const lastTry = Number(sessionStorage.getItem('plexcast_fs_yt') || 0);
   if (Date.now() - lastTry < 15000) {
-    showToast(`Fullscreen unavailable (${dims}) — requires Park`);
+    showToast(`Fullscreen unchanged (${dims}) — requires Park`);
     return;
   }
   try {
