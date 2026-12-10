@@ -10,6 +10,7 @@ EnvironmentFile=/etc/plexcast/env
 ExecStart=/opt/plexcast/.venv/bin/uvicorn app:app --host 127.0.0.1 --port 8090
 Restart=always
 RestartSec=3
+TimeoutStopSec=5
 
 [Install]
 WantedBy=multi-user.target

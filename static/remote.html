@@ -26,6 +26,23 @@
     --border: rgba(255,255,255,0.08);
     --font: "Inter", -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
   }
+  :root[data-theme="light"] {
+    --bg: #f1f5f9;
+    --surface: #ffffff;
+    --surface2: #e2e8f0;
+    --acc: #0284c7;
+    --acc2: #16a34a;
+    --warn: #d97706;
+    --txt: #0f172a;
+    --sub: #475569;
+    --border: rgba(15,23,42,0.11);
+  }
+  :root[data-theme="light"] nav.tabs { background: rgba(255,255,255,0.96); }
+  :root[data-theme="light"] .mini-np-btns button { background: rgba(15,23,42,0.07); }
+  :root[data-theme="light"] .pair-overlay { background: rgba(241,245,249,0.98); }
+  :root[data-theme="light"] .act-btn.primary,
+  :root[data-theme="light"] .btn-primary,
+  :root[data-theme="light"] .toast { color: #ffffff; }
   * { box-sizing: border-box; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent; }
   body {
     font-family: var(--font);
@@ -648,6 +665,23 @@
     box-shadow: 0 0 0 9999px rgba(0,0,0,0.42);
     pointer-events: none;
   }
+
+  /* Embedded inside Tesla player.html (?embed=1) */
+  body.embed .menu-btn,
+  body.embed .mini-np,
+  body.embed #pairOverlay,
+  body.embed #drawer,
+  body.embed #drawerBackdrop { display: none !important; }
+  body.embed .topbar { padding: 10px 20px; }
+  body.embed .search-wrap input { height: 48px; font-size: 16px; }
+  body.embed .grid { grid-template-columns: repeat(auto-fill, minmax(168px, 1fr)); gap: 16px; padding: 0 20px; }
+  body.embed .radio-grid { grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 12px; padding: 0 20px 18px; }
+  body.embed .card { flex: 0 0 156px; }
+  body.embed .card-art, body.embed .card-art-fallback { width: 156px; height: 156px; }
+  body.embed .song-row { padding: 12px 14px; }
+  body.embed .song-row-t { font-size: 16px; }
+  body.embed nav.tabs { padding: 8px 16px; }
+  body.embed .tab-btn { font-size: 12px; padding: 6px 0; }
 </style>
 </head>
 <body>
@@ -731,6 +765,11 @@
     <span>Tesla Pairing</span>
     <span id="drawerPairStatus" class="di-right warn">Not Paired</span>
   </button>
+  <button class="drawer-item" onclick="cycleTheme()">
+    <svg class="ic acc" viewBox="0 0 24 24"><path d="M12 3a9 9 0 1 0 9 9c0-.46-.04-.92-.1-1.36a5.389 5.389 0 0 1-4.4 2.26 5.403 5.403 0 0 1-3.14-9.8c-.44-.06-.9-.1-1.36-.1z"/></svg>
+    <span>Theme</span>
+    <span id="drawerThemeStatus" class="di-right">Auto</span>
+  </button>
   <button class="drawer-item" onclick="closeDrawer(); registerPasskey();">
     <svg class="ic acc" viewBox="0 0 24 24"><path d="M17.81 4.47c-.08 0-.16-.02-.23-.06C15.66 3.42 14 3 12.01 3c-1.98 0-3.86.47-5.57 1.41-.24.13-.54.04-.68-.2-.13-.24-.04-.55.2-.68C7.82 2.52 9.86 2 12.01 2c2.13 0 3.99.47 6.03 1.52.25.13.34.43.21.67-.09.18-.26.28-.44.28zM3.5 9.72c-.1 0-.2-.03-.29-.09-.23-.16-.28-.47-.12-.7.99-1.4 2.25-2.5 3.75-3.27C9.98 4.04 14 4.03 17.15 5.65c1.5.77 2.76 1.86 3.75 3.25.16.22.11.54-.12.7-.23.16-.54.11-.7-.12-.9-1.26-2.04-2.25-3.39-2.94-2.87-1.47-6.54-1.47-9.4.01-1.36.7-2.5 1.7-3.4 2.96-.08.14-.23.21-.39.21zm6.25 12.07c-.13 0-.26-.05-.35-.15-.87-.87-1.34-1.43-2.01-2.64-.69-1.23-1.05-2.73-1.05-4.34 0-2.97 2.54-5.39 5.66-5.39s5.66 2.42 5.66 5.39c0 .28-.22.5-.5.5s-.5-.22-.5-.5c0-2.42-2.09-4.39-4.66-4.39-2.57 0-4.66 1.97-4.66 4.39 0 1.44.32 2.77.93 3.85.64 1.15 1.08 1.64 1.85 2.42.19.2.19.51 0 .71-.11.1-.24.15-.37.15zm7.17-1.85c-1.19 0-2.24-.3-3.1-.89-1.49-1.01-2.38-2.65-2.38-4.39 0-.28.22-.5.5-.5s.5.22.5.5c0 1.41.72 2.74 1.94 3.56.71.48 1.54.71 2.54.71.24 0 .64-.03 1.04-.1.27-.05.53.13.58.41.05.27-.13.53-.41.58-.57.11-1.07.12-1.21.12zM14.91 22c-.04 0-.09-.01-.13-.02-1.59-.44-2.63-1.03-3.72-2.1-1.4-1.39-2.17-3.24-2.17-5.22 0-1.62 1.38-2.94 3.08-2.94 1.7 0 3.08 1.32 3.08 2.94 0 1.07.93 1.94 2.08 1.94s2.08-.87 2.08-1.94c0-3.77-3.25-6.83-7.25-6.83-2.84 0-5.44 1.58-6.61 4.03-.39.81-.59 1.76-.59 2.8 0 .78.07 2.01.67 3.61.1.26-.03.55-.29.64-.26.1-.55-.04-.64-.29-.49-1.31-.73-2.61-.73-3.96 0-1.2.23-2.29.68-3.24 1.33-2.79 4.28-4.6 7.51-4.6 4.55 0 8.25 3.51 8.25 7.83 0 1.62-1.38 2.94-3.08 2.94s-3.08-1.32-3.08-2.94c0-1.07-.93-1.94-2.08-1.94s-2.08.87-2.08 1.94c0 1.71.66 3.31 1.87 4.51.95.94 1.86 1.46 3.27 1.85.27.07.42.35.35.61-.05.23-.26.38-.47.38z"/></svg>
     <span>Face ID Passkey</span>
@@ -807,8 +846,11 @@
 
 <script>
 const PLAYER_URL = location.origin + '/car/player';
-const tok = new URLSearchParams(location.search).get('token') || '';
+const urlParams = new URLSearchParams(location.search);
+const isEmbed = urlParams.get('embed') === '1';
+const tok = urlParams.get('token') || '';
 const tokQ = tok ? ('?token=' + encodeURIComponent(tok)) : '';
+if (isEmbed) document.body.classList.add('embed');
 const contentEl = document.getElementById('content');
 const pairOverlay = document.getElementById('pairOverlay');
 const pairDot = document.getElementById('pairDot');
@@ -838,6 +880,8 @@ let browseOffset = 0;
 let browseTotal = 0;
 let browseItems = [];
 let searchTimer = null;
+let searchSeq = 0;
+let searchAbort = null;
 let autoPromptedPairing = false;
 let pendingPair = new URLSearchParams(location.search).get('pair') || '';
 
@@ -925,7 +969,7 @@ function renderState(st) {
     }
   }
 
-  const cur = curState.override_track || ((curState.queue && curState.current_index >= 0) ? curState.queue[curState.current_index] : null);
+  const cur = curState.override_track || curState.current_track || null;
   document.getElementById('npTitle').textContent = cur ? cur.title : 'Nothing playing';
   document.getElementById('npSub').textContent = cur ? (cur.subtitle || '') : (connected ? 'Tesla ready' : 'Open menu to pair Tesla');
   if (cur && cur.thumb) document.getElementById('npArt').src = cur.thumb;
@@ -1233,12 +1277,16 @@ function switchTab(tab) {
 function onSearchInput(val) {
   searchClear.style.display = val ? 'flex' : 'none';
   clearTimeout(searchTimer);
+  if (searchAbort) { searchAbort.abort(); searchAbort = null; }
   const q = val.trim();
-  if (!q) { switchTab(activeTab); return; }
-  searchTimer = setTimeout(() => runSearch(q), 260);
+  if (!q) { searchSeq++; switchTab(activeTab); return; }
+  searchTimer = setTimeout(() => runSearch(q), 420);
 }
 
 function clearSearch() {
+  clearTimeout(searchTimer);
+  if (searchAbort) { searchAbort.abort(); searchAbort = null; }
+  searchSeq++;
   searchInput.value = '';
   searchClear.style.display = 'none';
   switchTab(activeTab);
@@ -1246,23 +1294,83 @@ function clearSearch() {
 
 async function runSearch(q) {
   inHistoryView = false;
+  const seq = ++searchSeq;
+  if (searchAbort) searchAbort.abort();
+  searchAbort = new AbortController();
   contentEl.innerHTML = '<div class="empty">Searching...</div>';
   const sep = tokQ ? '&' : '?';
-  const r = await fetch(`/car/api/search${tokQ}${sep}q=${encodeURIComponent(q)}`);
-  const d = await r.json();
-  contentEl.innerHTML = '';
-  const items = d.items || [];
-  if (!items.length) {
-    contentEl.innerHTML = `<div class="empty">No results for "${q}"</div>`;
-    return;
+  try {
+    const r = await fetch(`/car/api/search${tokQ}${sep}q=${encodeURIComponent(q)}`, {signal: searchAbort.signal});
+    const d = await r.json();
+    if (seq !== searchSeq) return; // Ignore stale out-of-order response
+    contentEl.innerHTML = '';
+    const artists = d.artists || [];
+    const albums = d.albums || [];
+    const playlists = d.playlists || [];
+    const tracks = d.tracks || [];
+    if (!artists.length && !albums.length && !playlists.length && !tracks.length) {
+      contentEl.innerHTML = `<div class="empty">No results for "${q}"</div>`;
+      return;
+    }
+
+    const addShelf = (label, list) => {
+      if (!list.length) return;
+      const sec = document.createElement('section');
+      sec.className = 'shelf';
+      const h = document.createElement('div');
+      h.className = 'shelf-title';
+      h.textContent = label;
+      const row = document.createElement('div');
+      row.className = 'carousel';
+      for (const it of list) row.appendChild(makeCard(it));
+      sec.append(h, row);
+      contentEl.appendChild(sec);
+    };
+
+    addShelf('Artists', artists);
+    addShelf('Albums', albums);
+    addShelf('Playlists', playlists);
+
+    if (tracks.length) {
+      const sec = document.createElement('section');
+      sec.className = 'shelf';
+      const h = document.createElement('div');
+      h.className = 'shelf-title';
+      h.textContent = 'Songs';
+      const list = document.createElement('div');
+      list.className = 'song-list';
+      list.style.padding = '0 16px';
+      for (const trk of tracks) {
+        const row = document.createElement('div');
+        row.className = 'song-row';
+        row.onclick = () => playPayload({tracks: [trk], shuffle: false, start_index: 0, title: trk.title});
+
+        const img = document.createElement('img');
+        if (trk.thumb) img.src = trk.thumb;
+        img.loading = 'lazy';
+        img.alt = '';
+
+        const txt = document.createElement('div');
+        txt.className = 'song-row-txt';
+        const tt = document.createElement('div'); tt.className = 'song-row-t'; tt.textContent = trk.title || 'Track';
+        const ts = document.createElement('div'); ts.className = 'song-row-s'; ts.textContent = trk.subtitle || trk.artist || '';
+        txt.append(tt, ts);
+
+        const dur = document.createElement('div');
+        dur.className = 'song-dur';
+        dur.textContent = fmtDur(trk.duration_ms);
+
+        row.append(img, txt, dur);
+        list.appendChild(row);
+      }
+      sec.append(h, list);
+      contentEl.appendChild(sec);
+    }
+  } catch (e) {
+    if (e.name !== 'AbortError' && seq === searchSeq) {
+      contentEl.innerHTML = '<div class="empty">Search failed.</div>';
+    }
   }
-  const title = document.createElement('div');
-  title.className = 'shelf-title';
-  title.textContent = `Results for "${q}"`;
-  const grid = document.createElement('div');
-  grid.className = 'grid';
-  for (const it of items) grid.appendChild(makeCard(it));
-  contentEl.append(title, grid);
 }
 
 /* Pairing & Passkey */
@@ -1459,8 +1567,40 @@ function connectWS() {
   ws.onclose = () => setTimeout(connectWS, 2000);
 }
 
-connectWS();
-refreshPasskeyBadge();
+const THEME_KEY = 'plexcast_theme';
+const themeMql = window.matchMedia ? window.matchMedia('(prefers-color-scheme: light)') : null;
+
+function applyTheme(announce = false) {
+  const pref = localStorage.getItem(THEME_KEY) || 'auto';
+  const effective = pref === 'auto' ? (themeMql && themeMql.matches ? 'light' : 'dark') : pref;
+  document.documentElement.dataset.theme = effective;
+  const metaTheme = document.querySelector('meta[name="theme-color"]');
+  if (metaTheme) metaTheme.setAttribute('content', effective === 'light' ? '#f1f5f9' : '#0a0d13');
+  const pill = document.getElementById('drawerThemeStatus');
+  if (pill) pill.textContent = pref === 'auto' ? 'Auto' : (pref === 'light' ? 'Day' : 'Night');
+  if (announce) showToast('Theme: ' + (pref === 'auto' ? 'Auto' : (pref === 'light' ? 'Day' : 'Night')));
+}
+
+function cycleTheme() {
+  const cur = localStorage.getItem(THEME_KEY) || 'auto';
+  const next = cur === 'auto' ? 'light' : (cur === 'light' ? 'dark' : 'auto');
+  localStorage.setItem(THEME_KEY, next);
+  applyTheme(true);
+}
+
+if (themeMql && themeMql.addEventListener) {
+  themeMql.addEventListener('change', () => applyTheme(false));
+}
+window.addEventListener('storage', (e) => { if (e.key === THEME_KEY) applyTheme(false); });
+window.addEventListener('message', (e) => {
+  if (e.origin === location.origin && e.data && e.data.type === 'plexcast_theme') applyTheme(false);
+});
+applyTheme(false);
+
+if (!isEmbed) {
+  connectWS();
+  refreshPasskeyBadge();
+}
 loadHome();
 </script>
 </body>

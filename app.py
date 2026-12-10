@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+from collections import OrderedDict, deque
 import io
 import json
 import logging
@@ -58,6 +59,9 @@ class Settings:
     )
     pair_ttl_s: float = float(os.environ.get("PAIR_TTL_S", "120"))
     session_ttl_s: float = float(os.environ.get("SESSION_TTL_S", "86400"))
+    stream_bitrate: str = os.environ.get("STREAM_BITRATE", "112k")
+    ollama_url: str = os.environ.get("OLLAMA_URL", "http://127.0.0.1:11434").rstrip("/")
+    ollama_model: str = os.environ.get("OLLAMA_MODEL", "qwen2.5:3b")
 
 
 cfg = Settings()
@@ -175,6 +179,7 @@ class PlexClient:
         self.cfg = settings
         self.http: httpx.AsyncClient | None = None
         self._machine_id: str = ""
+        self.insights_cache: OrderedDict[str, dict[str, Any]] = OrderedDict()
 
     @property
     def headers(self) -> dict[str, str]:
@@ -286,16 +291,220 @@ class PlexClient:
         mc = await self.get_json(url_map.get(kind, f"/library/metadata/{rk}/children"))
         return [self.track_item(m, tok) for m in mc.get("Metadata", [])[:100]]
 
-    async def search(self, query: str, limit: int = 24) -> list[dict[str, Any]]:
+    async def search(self, query: str) -> dict[str, list[dict[str, Any]]]:
         sec = self.cfg.plex_section
-        results: list[dict[str, Any]] = []
-        for kind, ptype in (("album", 9), ("track", 10), ("artist", 8)):
+        q_low = query.lower()
+
+        async def search_kind(kind: str, ptype: int, limit: int) -> list[dict[str, Any]]:
             try:
                 mc = await self.get_json(f"/library/sections/{sec}/search", {"type": ptype, "query": query})
-                results.extend(self.card_item(m, kind) for m in mc.get("Metadata", [])[:8])
+                return [self.card_item(m, kind) for m in mc.get("Metadata", [])[:limit]]
             except Exception:
-                continue
-        return results[:limit]
+                return []
+
+        async def search_playlists() -> list[dict[str, Any]]:
+            try:
+                mc = await self.get_json("/playlists", {"playlistType": "audio"})
+                return [
+                    self.card_item(m, "playlist")
+                    for m in mc.get("Metadata", [])
+                    if q_low in str(m.get("title", "")).lower()
+                ][:10]
+            except Exception:
+                return []
+
+        artists, albums, playlists, tracks = await asyncio.gather(
+            search_kind("artist", 8, 12),
+            search_kind("album", 9, 12),
+            search_playlists(),
+            search_kind("track", 10, 16),
+        )
+        return {
+            "artists": artists,
+            "albums": albums,
+            "playlists": playlists,
+            "tracks": tracks,
+            "items": artists + albums + playlists + tracks,
+        }
+
+    async def track_insights(self, rating_key: str) -> dict[str, Any]:
+        """Gather Plex rich metadata, internet artwork fallback, and 3-9 VH1 Pop-Up Video trivia bubbles."""
+        if rating_key in self.insights_cache:
+            self.insights_cache.move_to_end(rating_key)
+            return self.insights_cache[rating_key]
+
+        assert self.http is not None
+
+        async def fetch_meta(rk: str) -> dict[str, Any]:
+            if not rk:
+                return {}
+            try:
+                ms = (await self.get_json(f"/library/metadata/{rk}")).get("Metadata", [])
+                return ms[0] if ms else {}
+            except Exception:
+                return {}
+
+        tm = await fetch_meta(rating_key)
+        if not tm:
+            raise HTTPException(status_code=404, detail="Track not found")
+
+        am, arm = await asyncio.gather(
+            fetch_meta(str(tm.get("parentRatingKey", ""))),
+            fetch_meta(str(tm.get("grandparentRatingKey", ""))),
+        )
+
+        title = tm.get("title") or "Unknown Track"
+        artist = tm.get("grandparentTitle") or arm.get("title") or ""
+        album = tm.get("parentTitle") or am.get("title") or ""
+        year = tm.get("year") or am.get("year") or None
+        released = am.get("originallyAvailableAt") or ""
+        studio = am.get("studio") or ""
+        genres = [g.get("tag", "") for g in (am.get("Genre") or arm.get("Genre") or []) if g.get("tag")][:4]
+        styles = [s.get("tag", "") for s in (am.get("Style") or arm.get("Style") or []) if s.get("tag")][:4]
+
+        media = (tm.get("Media") or [{}])[0]
+        stream = ((media.get("Part") or [{}])[0].get("Stream") or [{}])[0]
+        codec = str(media.get("audioCodec") or media.get("container") or "").upper()
+        bitrate = media.get("bitrate") or 0
+        sample_rate = stream.get("samplingRate") or 0
+        fmt_parts = [p for p in (codec, f"{bitrate} kbps" if bitrate else "", f"{sample_rate/1000:.1f} kHz" if sample_rate else "") if p]
+
+        thumb_path = tm.get("thumb") or tm.get("parentThumb") or am.get("thumb") or arm.get("thumb") or ""
+        art_url = f"/car/art?path={thumb_path}" if thumb_path else ""
+        if not art_url and (artist or title):
+            # Fallback: iTunes Search API for crisp 600x600 cover art
+            try:
+                r = await self.http.get(
+                    "https://itunes.apple.com/search",
+                    params={"term": f"{artist} {title}".strip(), "entity": "song", "limit": 1},
+                    timeout=5.0,
+                )
+                if r.status_code == 200:
+                    res = r.json().get("results") or []
+                    if res and res[0].get("artworkUrl100"):
+                        art_url = res[0]["artworkUrl100"].replace("100x100bb", "600x600bb")
+            except Exception:
+                pass
+
+        album_summary = (am.get("summary") or "").strip()
+        artist_summary = (arm.get("summary") or "").strip()
+        flavor = album_summary or artist_summary
+        if len(flavor) > 900:
+            cut = flavor[:900]
+            end = max(cut.rfind(". "), cut.rfind("! "), cut.rfind("? "))
+            if end > 200:
+                flavor = cut[: end + 1].strip()
+
+        wiki_extract = ""
+        if len(album_summary) + len(artist_summary) < 160 and artist:
+            try:
+                slug = artist.replace(" ", "_")
+                wr = await self.http.get(
+                    f"https://en.wikipedia.org/api/rest_v1/page/summary/{slug}",
+                    headers={"User-Agent": "PlexCast/1.0"},
+                    timeout=4.0,
+                )
+                if wr.status_code == 200:
+                    wiki_extract = (wr.json().get("extract") or "")[:900]
+            except Exception:
+                pass
+
+        bubbles = await self._generate_vh1_bubbles(
+            title=title, artist=artist, album=album, year=year, studio=studio,
+            genres=genres, styles=styles, fmt=" · ".join(fmt_parts),
+            context="\n\n".join(x for x in (album_summary[:1000], artist_summary[:1000], wiki_extract) if x),
+        )
+
+        result = {
+            "ratingKey": rating_key,
+            "title": title,
+            "artist": artist,
+            "album": album,
+            "year": year,
+            "released": released,
+            "studio": studio,
+            "track_num": tm.get("index"),
+            "disc_num": tm.get("parentIndex"),
+            "duration_ms": tm.get("duration") or 0,
+            "genres": genres,
+            "styles": styles,
+            "audio_format": " · ".join(fmt_parts),
+            "art_url": art_url,
+            "flavor": flavor,
+            "bubbles": bubbles,
+        }
+        self.insights_cache[rating_key] = result
+        while len(self.insights_cache) > 50:
+            self.insights_cache.popitem(last=False)
+        return result
+
+    async def _generate_vh1_bubbles(
+        self,
+        title: str,
+        artist: str,
+        album: str,
+        year: Any,
+        studio: str,
+        genres: list[str],
+        styles: list[str],
+        fmt: str,
+        context: str,
+    ) -> list[str]:
+        assert self.http is not None
+        pun_hint = (
+            " Include one clever, lighthearted music pun or joke related to the song or artist among the bubbles."
+            if random.random() < 0.05
+            else ""
+        )
+        prompt = (
+            f"You are writing fun, punchy music trivia nuggets for a car music player.\n"
+            f"Song: {title}\nArtist: {artist}\nAlbum: {album}\nYear: {year or 'Unknown'}\n"
+            f"Label: {studio or 'Unknown'}\nGenres/Styles: {', '.join(genres + styles) or 'Unknown'}\n"
+            f"Context:\n{context or 'No extra bio available.'}\n\n"
+            f"Return ONLY valid JSON of the form {{\"bubbles\": [\"fact 1\", \"fact 2\", ...]}} with 4 to 7 short, "
+            f"engaging, accurate trivia/context nuggets (each 1-2 short sentences, max 140 chars, no numbering, no emojis). "
+            f"Stick to grounded facts from the metadata/context and well-known music history.{pun_hint}"
+        )
+        try:
+            r = await self.http.post(
+                f"{self.cfg.ollama_url}/api/generate",
+                json={
+                    "model": self.cfg.ollama_model,
+                    "prompt": prompt,
+                    "format": "json",
+                    "stream": False,
+                    "options": {"temperature": 0.6, "num_predict": 420},
+                },
+                timeout=22.0,
+            )
+            if r.status_code == 200:
+                raw = r.json().get("response", "{}")
+                parsed = json.loads(raw)
+                items = [str(b).strip() for b in (parsed.get("bubbles") or []) if str(b).strip()]
+                if len(items) >= 3:
+                    return items[:9]
+        except Exception as exc:
+            logger.info("Ollama insights fallback for %s: %s", title, exc)
+
+        # Clean grounded fallback bubbles if Ollama is unavailable
+        fb: list[str] = []
+        if album and year:
+            fb.append(f"\"{title}\" appears on {artist}'s {year} album {album}.")
+        elif album:
+            fb.append(f"Featured on the album {album} by {artist}.")
+        if studio:
+            fb.append(f"Released under {studio}.")
+        if genres or styles:
+            fb.append(f"Tagged under {', '.join((genres + styles)[:4])}.")
+        if fmt:
+            fb.append(f"Source file in your Plex library: {fmt}.")
+        if context:
+            first_sent = context.split(".")[0].strip()
+            if len(first_sent) > 25:
+                fb.append(first_sent[:150] + ".")
+        while len(fb) < 3:
+            fb.append(f"Streaming live via PlexCast Opus audio from your home Plex server.")
+        return fb[:9]
 
     async def build_seed_radio(self, seed_keys: list[str], count: int = 25) -> list[dict[str, Any]]:
         sec, tok = self.cfg.plex_section, self.cfg.player_token
@@ -363,31 +572,104 @@ class PlexClient:
 
 @dataclass
 class HubState:
-    """Shared real-time playback state & WebSocket hub."""
+    """Shared real-time playback state, WebSocket hub & continuous Ogg/Opus broadcaster."""
 
     ws_clients: set[WebSocket] = field(default_factory=set)
     ws_players: set[WebSocket] = field(default_factory=set)
+    stream_subs: set[asyncio.Queue[bytes]] = field(default_factory=set)
+    stream_ring: deque[bytes] = field(default_factory=lambda: deque(maxlen=2))
+    ogg_header: bytes = b""
+    active_decoder: asyncio.subprocess.Process | None = None
+    encoder_proc: asyncio.subprocess.Process | None = None
+    producer_task: asyncio.Task[Any] | None = None
+    encoder_reader_task: asyncio.Task[Any] | None = None
+    _stream_event: asyncio.Event | None = None
     data: dict[str, Any] = field(
         default_factory=lambda: {
             "carousel": [],
+            "current_track": None,
             "queue": [],
             "history": [],
-            "current_index": -1,
+            "current_index": 0,
             "override_track": None,
             "playing": False,
             "player_connected": False,
+            "stream_gen": 0,
+            "track_offset_ms": 0,
+            "track_started_at": 0.0,
             "status_text": "Ready",
             "updated_at": time.time(),
         }
     )
 
+    def event(self) -> asyncio.Event:
+        if self._stream_event is None:
+            self._stream_event = asyncio.Event()
+        return self._stream_event
+
+    def bump_stream(self) -> None:
+        self.data["stream_gen"] = int(self.data.get("stream_gen", 0)) + 1
+        self.stream_ring.clear()
+        self.ogg_header = b""
+        for q in list(self.stream_subs):
+            while not q.empty():
+                try:
+                    q.get_nowait()
+                except asyncio.QueueEmpty:
+                    break
+        for proc in (self.active_decoder, self.encoder_proc):
+            if proc and proc.returncode is None:
+                try:
+                    proc.kill()
+                except ProcessLookupError:
+                    pass
+        ev = self.event()
+        ev.set()
+        ev.clear()
+
+    def push_audio_chunk(self, chunk: bytes, cache: bool = True) -> None:
+        if cache:
+            self.stream_ring.append(chunk)
+        for q in list(self.stream_subs):
+            if q.full():
+                try:
+                    q.get_nowait()
+                except asyncio.QueueEmpty:
+                    pass
+            try:
+                q.put_nowait(chunk)
+            except asyncio.QueueFull:
+                pass
+
+    def record_history(self, trk: dict[str, Any] | None) -> None:
+        if not trk or not trk.get("ratingKey"):
+            return
+        hist = self.data["history"]
+        if hist and hist[-1].get("ratingKey") == trk["ratingKey"]:
+            return
+        hist.append({k: trk.get(k, "") for k in ("ratingKey", "kind", "title", "artist", "album", "subtitle", "duration_ms", "thumb", "stream_url", "part_key")})
+        if len(hist) > 100:
+            self.data["history"] = hist[-100:]
+
     def current_track(self) -> dict[str, Any] | None:
-        q, idx = self.data["queue"], self.data["current_index"]
-        return self.data.get("override_track") or (q[idx] if 0 <= idx < len(q) else None)
+        return self.data.get("override_track") or self.data.get("current_track")
+
+    def current_position_ms(self) -> int:
+        off = int(self.data.get("track_offset_ms", 0) or 0)
+        if self.data.get("playing") and self.data.get("track_started_at"):
+            off += int((time.time() - float(self.data["track_started_at"])) * 1000)
+        cur = self.current_track()
+        dur = int((cur or {}).get("duration_ms", 0) or 0)
+        return max(0, min(off, dur)) if dur > 0 else max(0, off)
+
+    def _reset_clock(self, offset_ms: int = 0, playing: bool = True) -> None:
+        self.data["track_offset_ms"] = max(0, int(offset_ms))
+        self.data["track_started_at"] = time.time() if playing else 0.0
 
     async def broadcast(self) -> None:
         self.data["player_connected"] = len(self.ws_players) > 0
-        self.data["updated_at"] = time.time()
+        self.data["server_now"] = time.time()
+        self.data["updated_at"] = self.data["server_now"]
         payload = json.dumps({"type": "state", "state": self.data})
         dead: list[WebSocket] = []
         for ws in list(self.ws_clients):
@@ -399,36 +681,125 @@ class HubState:
             self.ws_clients.discard(ws)
             self.ws_players.discard(ws)
 
-    async def set_queue(self, tracks: list[dict[str, Any]], start_index: int = 0, status: str = "") -> None:
+    async def set_queue(self, tracks: list[dict[str, Any]], start_index: int = 0, status: str = "", bump: bool = True) -> None:
+        prev = self.current_track()
+        if prev and not self.data.get("override_track"):
+            self.record_history(prev)
         idx = max(0, min(start_index, len(tracks) - 1))
+        active = tracks[idx]
+        upcoming = tracks[idx + 1 :]
         self.data.update(
-            queue=tracks,
+            current_track=active,
+            queue=upcoming,
             carousel=tracks[:18],
-            current_index=idx,
+            current_index=0,
             override_track=None,
             playing=True,
-            status_text=status or f"Playing {tracks[idx]['title']}",
+            status_text=status or f"Playing {active['title']}",
         )
+        self._reset_clock(0, playing=True)
+        if bump:
+            self.bump_stream()
         await self.broadcast()
 
-    async def apply_control(self, action: str, index: int = 0) -> None:
+    async def _start_auto_radio(self, bump: bool) -> bool:
+        seeds = [t["ratingKey"] for t in self.data["history"][-10:] if t.get("ratingKey")]
+        cur = self.current_track()
+        if cur and cur.get("ratingKey") and (not seeds or seeds[-1] != cur["ratingKey"]):
+            seeds = (seeds + [cur["ratingKey"]])[-10:]
+        tracks = await plex.build_seed_radio(seeds, count=25)
+        if tracks:
+            await self.set_queue(tracks, 0, "Auto Radio · Based on recent tracks", bump=bump)
+            return True
+        return False
+
+    async def apply_control(self, action: str, index: int = 0, position_ms: int = 0) -> None:
         q = self.data["queue"]
         if action == "play":
+            if not self.data["playing"]:
+                self._reset_clock(self.data.get("track_offset_ms", 0), playing=True)
             self.data["playing"] = True
         elif action == "pause":
+            if self.data["playing"]:
+                self._reset_clock(self.current_position_ms(), playing=False)
             self.data["playing"] = False
-        elif action in ("next", "prev", "track_index") and q:
+        elif action == "seek":
+            cur = self.current_track()
+            dur = int((cur or {}).get("duration_ms", 0) or 0)
+            pos = max(0, min(int(position_ms), dur)) if dur > 0 else max(0, int(position_ms))
+            self._reset_clock(pos, playing=bool(self.data["playing"]))
+        elif action == "next":
+            if self.data.get("override_track"):
+                self.data["override_track"] = None
+                if not self.data.get("current_track"):
+                    if q:
+                        self.data["current_track"] = q.pop(0)
+                    elif await self._start_auto_radio(bump=True):
+                        return
+                self.data["playing"] = True
+                self._reset_clock(0, playing=True)
+            else:
+                self.record_history(self.data.get("current_track"))
+                if q:
+                    self.data["current_track"] = q.pop(0)
+                    self.data["playing"] = True
+                    self._reset_clock(0, playing=True)
+                elif await self._start_auto_radio(bump=True):
+                    return
+                else:
+                    self.data["playing"] = False
+                    self._reset_clock(0, playing=False)
+        elif action == "prev":
             self.data["override_track"] = None
-            if action == "next":
-                self.data["current_index"] = (self.data["current_index"] + 1) % len(q)
-            elif action == "prev":
-                self.data["current_index"] = (self.data["current_index"] - 1) % len(q)
-            elif 0 <= index < len(q):
-                self.data["current_index"] = index
+            hist = self.data["history"]
+            if hist:
+                if self.data.get("current_track"):
+                    q.insert(0, self.data["current_track"])
+                self.data["current_track"] = hist.pop()
+                self.data["playing"] = True
+                self._reset_clock(0, playing=True)
+        elif action in ("queue_pick", "track_index") and q and 0 <= index < len(q):
+            if not self.data.get("override_track"):
+                self.record_history(self.data.get("current_track"))
+            self.data["override_track"] = None
+            self.data["current_track"] = q[index]
+            self.data["queue"] = q[index + 1 :]
             self.data["playing"] = True
+            self._reset_clock(0, playing=True)
+        self.bump_stream()
         cur = self.current_track()
         if cur:
             self.data["status_text"] = ("Playing " if self.data["playing"] else "Paused ") + cur["title"]
+        await self.broadcast()
+
+    async def advance_after_track_end(self) -> None:
+        """Called by the live Opus stream when the current track finishes naturally (even when browser is minimized)."""
+        q = self.data["queue"]
+        if self.data.get("override_track"):
+            self.data["override_track"] = None
+            if not self.data.get("current_track"):
+                if q:
+                    self.data["current_track"] = q.pop(0)
+                else:
+                    if not await self._start_auto_radio(bump=False):
+                        self.data["playing"] = False
+                        self._reset_clock(0, playing=False)
+                        await self.broadcast()
+                    return
+        else:
+            self.record_history(self.data.get("current_track"))
+            if q:
+                self.data["current_track"] = q.pop(0)
+            else:
+                if not await self._start_auto_radio(bump=False):
+                    self.data["playing"] = False
+                    self._reset_clock(0, playing=False)
+                    await self.broadcast()
+                return
+        self._reset_clock(0, playing=True)
+        cur = self.current_track()
+        if cur:
+            self.data["status_text"] = f"Playing {cur['title']}"
         await self.broadcast()
 
 
@@ -441,11 +812,21 @@ app = FastAPI(title="PlexCast")
 @app.on_event("startup")
 async def _startup() -> None:
     await plex.start()
-    logger.info("Started PlexCast (Plex=%s section=%s)", cfg.plex_url, cfg.plex_section)
+    hub.producer_task = asyncio.create_task(_icecast_producer())
+    logger.info("Started PlexCast (Plex=%s section=%s, Opus=%s)", cfg.plex_url, cfg.plex_section, cfg.stream_bitrate)
 
 
 @app.on_event("shutdown")
 async def _shutdown() -> None:
+    for task in (hub.producer_task, hub.encoder_reader_task):
+        if task:
+            task.cancel()
+    for proc in (hub.active_decoder, hub.encoder_proc):
+        if proc and proc.returncode is None:
+            try:
+                proc.kill()
+            except ProcessLookupError:
+                pass
     await plex.stop()
 
 
@@ -663,7 +1044,10 @@ async def api_browse(tab: str = "albums", start: int = 0, size: int = 60) -> JSO
 
 @app.get("/car/api/search", dependencies=[Depends(auth.require_session)])
 async def api_search(q: str = "") -> JSONResponse:
-    return JSONResponse({"items": await plex.search(q.strip()) if q.strip() else []})
+    q = q.strip()
+    if not q:
+        return JSONResponse({"artists": [], "albums": [], "playlists": [], "tracks": [], "items": []})
+    return JSONResponse(await plex.search(q))
 
 
 @app.get("/car/api/detail", dependencies=[Depends(auth.require_session)])
@@ -672,6 +1056,11 @@ async def api_detail(ratingKey: str = "", kind: str = "album") -> JSONResponse:
         raise HTTPException(status_code=400, detail="Missing ratingKey")
     tracks = await plex.expand_tracks(ratingKey, kind)
     return JSONResponse({"tracks": tracks, "count": len(tracks)})
+
+
+@app.get("/car/api/track-insights/{rating_key}", dependencies=[Depends(auth.require_session)])
+async def api_track_insights(rating_key: str) -> JSONResponse:
+    return JSONResponse(await plex.track_insights(rating_key))
 
 
 @app.post("/car/api/radio/from-seeds", dependencies=[Depends(auth.require_session)])
@@ -708,7 +1097,11 @@ async def api_play(request: Request) -> JSONResponse:
 @app.post("/car/api/control", dependencies=[Depends(auth.require_session)])
 async def api_control(request: Request) -> JSONResponse:
     body = await request.json()
-    await hub.apply_control(str(body.get("action", "")), int(body.get("index", 0) or 0))
+    await hub.apply_control(
+        str(body.get("action", "")),
+        int(body.get("index", 0) or 0),
+        int(body.get("position_ms", 0) or 0),
+    )
     return JSONResponse({"ok": True, "state": hub.data})
 
 
@@ -723,6 +1116,194 @@ async def proxy_art(path: str = Query(...)) -> Response:
     if resp.status_code != 200:
         raise HTTPException(status_code=resp.status_code, detail="Artwork fetch failed")
     return Response(content=resp.content, media_type=resp.headers.get("content-type", "image/jpeg"), headers={"Cache-Control": "public, max-age=86400"})
+
+
+async def _resolve_plex_part_url(trk: dict[str, Any]) -> str:
+    part_key = trk.get("part_key") or ""
+    if not part_key:
+        metas = (await plex.get_json(f"/library/metadata/{trk['ratingKey']}")).get("Metadata", [])
+        if metas:
+            media = (metas[0].get("Media") or [{}])[0]
+            part_key = ((media.get("Part") or [{}])[0]).get("key", "")
+    return f"{cfg.plex_url}{part_key}" if part_key else ""
+
+
+PCM_SILENCE_CHUNK = b"\x00" * (48000 * 2 * 2 // 5)  # 200ms of 48kHz stereo s16le silence
+
+
+async def _read_ogg_pages(enc: asyncio.subprocess.Process) -> None:
+    """Split persistent Opus encoder stdout into Ogg pages; ignore any bytes if this encoder was superseded."""
+    assert enc.stdout is not None
+    buf = b""
+    header_pages: list[bytes] = []
+    while hub.encoder_proc is enc:
+        chunk = await enc.stdout.read(8192)
+        if not chunk or hub.encoder_proc is not enc:
+            break
+        buf += chunk
+        while hub.encoder_proc is enc:
+            idx = buf.find(b"OggS")
+            if idx < 0:
+                buf = b""
+                break
+            if idx > 0:
+                buf = buf[idx:]
+            nxt = buf.find(b"OggS", 4)
+            if nxt < 0:
+                break
+            page = buf[:nxt]
+            buf = buf[nxt:]
+            if len(header_pages) < 2:
+                header_pages.append(page)
+                if len(header_pages) == 2 and hub.encoder_proc is enc:
+                    hub.ogg_header = b"".join(header_pages)
+            elif hub.encoder_proc is enc:
+                hub.push_audio_chunk(page, cache=True)
+
+
+async def _ensure_opus_encoder() -> asyncio.subprocess.Process:
+    if hub.encoder_proc and hub.encoder_proc.returncode is None:
+        return hub.encoder_proc
+    hub.ogg_header = b""
+    hub.stream_ring.clear()
+    enc = await asyncio.create_subprocess_exec(
+        "ffmpeg", "-hide_banner", "-loglevel", "error",
+        "-fflags", "+nobuffer", "-flags", "+low_delay",
+        "-f", "s16le", "-ar", "48000", "-ac", "2", "-i", "pipe:0",
+        "-c:a", "libopus", "-b:a", cfg.stream_bitrate, "-vbr", "on", "-application", "audio",
+        "-page_duration", "200000", "-flush_packets", "1", "-f", "ogg", "pipe:1",
+        stdin=asyncio.subprocess.PIPE,
+        stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.DEVNULL,
+    )
+    hub.encoder_proc = enc
+    hub.encoder_reader_task = asyncio.create_task(_read_ogg_pages(enc))
+    return enc
+
+
+async def _icecast_producer() -> None:
+    """Single background PCM -> persistent Ogg/Opus broadcaster shared by all /car/stream/live.ogg listeners."""
+    while True:
+        try:
+            if not hub.stream_subs:
+                if hub.encoder_proc and hub.encoder_proc.returncode is None:
+                    try:
+                        hub.encoder_proc.kill()
+                    except ProcessLookupError:
+                        pass
+                    await hub.encoder_proc.wait()
+                    hub.encoder_proc = None
+                try:
+                    await asyncio.wait_for(hub.event().wait(), timeout=1.0)
+                except asyncio.TimeoutError:
+                    pass
+                continue
+
+            enc = await _ensure_opus_encoder()
+            assert enc.stdin is not None
+            trk = hub.current_track()
+            if not hub.data["playing"] or not trk:
+                enc.stdin.write(PCM_SILENCE_CHUNK)
+                await enc.stdin.drain()
+                try:
+                    await asyncio.wait_for(hub.event().wait(), timeout=0.2)
+                except asyncio.TimeoutError:
+                    pass
+                continue
+
+            gen_before = hub.data["stream_gen"]
+            src_url = await _resolve_plex_part_url(trk)
+            if not src_url:
+                await hub.advance_after_track_end()
+                continue
+
+            start_sec = hub.current_position_ms() / 1000.0
+            ff_args = [
+                "ffmpeg", "-hide_banner", "-loglevel", "error",
+                "-re",
+                "-headers", f"X-Plex-Token: {cfg.plex_token}\r\n",
+                "-reconnect", "1", "-reconnect_streamed", "1", "-reconnect_delay_max", "2",
+            ]
+            if start_sec > 0.5:
+                ff_args += ["-ss", f"{start_sec:.2f}"]
+            ff_args += ["-i", src_url, "-vn", "-f", "s16le", "-ar", "48000", "-ac", "2", "pipe:1"]
+            dec = await asyncio.create_subprocess_exec(
+                *ff_args,
+                stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.DEVNULL,
+            )
+            hub.active_decoder = dec
+            interrupted = False
+            try:
+                assert dec.stdout is not None
+                while hub.stream_subs:
+                    pcm = await dec.stdout.read(19200)  # 100ms of 48kHz stereo s16le
+                    if not pcm:
+                        break
+                    enc.stdin.write(pcm)
+                    await enc.stdin.drain()
+                    if hub.data["stream_gen"] != gen_before or not hub.data["playing"]:
+                        interrupted = True
+                        break
+                if not hub.stream_subs:
+                    interrupted = True
+            finally:
+                if dec.returncode is None:
+                    try:
+                        dec.kill()
+                    except ProcessLookupError:
+                        pass
+                await dec.wait()
+                if hub.active_decoder is dec:
+                    hub.active_decoder = None
+
+            if not interrupted and hub.stream_subs and hub.data["stream_gen"] == gen_before and hub.data["playing"]:
+                await hub.advance_after_track_end()
+        except asyncio.CancelledError:
+            break
+        except Exception as exc:
+            logger.warning("Opus Icecast producer error: %s", exc)
+            await asyncio.sleep(0.5)
+
+
+@app.get("/car/stream/live.ogg", dependencies=[Depends(auth.require_session)])
+@app.get("/car/stream/live.mp3", dependencies=[Depends(auth.require_session)])
+async def live_stream(request: Request) -> StreamingResponse:
+    """Continuous Icecast-style Ogg/Opus stream so playback auto-advances even when the Tesla browser is minimized."""
+    q: asyncio.Queue[bytes] = asyncio.Queue(maxsize=12)
+
+    async def gen():
+        hub.stream_subs.add(q)
+        hub.event().set()
+        hub.event().clear()
+        sent_header = False
+        try:
+            for cached in list(hub.stream_ring):
+                if not sent_header and hub.ogg_header:
+                    yield hub.ogg_header
+                    sent_header = True
+                yield cached
+            while not await request.is_disconnected():
+                try:
+                    chunk = await asyncio.wait_for(q.get(), timeout=2.0)
+                    if not sent_header and hub.ogg_header:
+                        yield hub.ogg_header
+                        sent_header = True
+                    yield chunk
+                except asyncio.TimeoutError:
+                    continue
+        finally:
+            hub.stream_subs.discard(q)
+
+    return StreamingResponse(
+        gen(),
+        media_type="audio/ogg",
+        headers={
+            "Cache-Control": "no-store, no-cache, must-revalidate",
+            "X-Accel-Buffering": "no",
+            "icy-name": "PlexCast",
+        },
+    )
 
 
 @app.get("/car/stream/{rating_key}", dependencies=[Depends(auth.require_session)])
@@ -790,14 +1371,20 @@ async def websocket_endpoint(websocket: WebSocket, token: str = "", role: str = 
                 trk = msg["track"]
                 hub.data["override_track"] = trk
                 hub.data["playing"] = bool(msg.get("playing", True))
+                hub._reset_clock(0, playing=hub.data["playing"])
                 hub.data["status_text"] = ("Playing " if hub.data["playing"] else "Paused ") + str(trk.get("title", "Track"))
+                hub.bump_stream()
                 await hub.broadcast()
             elif mtype == "auto_radio":
                 tracks = await plex.build_seed_radio(msg.get("seeds") or [], count=25)
                 if tracks:
                     await hub.set_queue(tracks, 0, "Auto Radio · Based on recent tracks")
             elif mtype == "control":
-                await hub.apply_control(str(msg.get("action", "")), int(msg.get("index", 0) or 0))
+                await hub.apply_control(
+                    str(msg.get("action", "")),
+                    int(msg.get("index", 0) or 0),
+                    int(msg.get("position_ms", 0) or 0),
+                )
     except WebSocketDisconnect:
         pass
     finally:
