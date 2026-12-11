@@ -307,6 +307,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 while not await request.is_disconnected():
                     try:
                         chunk = await asyncio.wait_for(q.get(), timeout=2.0)
+                        if not chunk:
+                            break
                         if not sent_header and hub.ogg_header:
                             yield hub.ogg_header
                             sent_header = True

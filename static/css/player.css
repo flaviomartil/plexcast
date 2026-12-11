@@ -326,7 +326,6 @@
     transition: background 0.12s, border-color 0.12s, transform 0.08s;
   }
   .track-row:active { transform: scale(0.99); background: var(--surface2); }
-  .track-row.pending-splice { opacity: 0.45; }
   .row-art { width: 60px; height: 60px; border-radius: 10px; object-fit: cover; background: var(--surface2); flex-shrink: 0; }
   .row-meta { flex: 1; min-width: 0; }
   .row-title { font-size: 19px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

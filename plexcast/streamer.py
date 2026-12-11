@@ -26,13 +26,14 @@ class HubState:
     ws_clients: set[WebSocket] = field(default_factory=set)
     ws_players: set[WebSocket] = field(default_factory=set)
     stream_subs: set[asyncio.Queue[bytes]] = field(default_factory=set)
-    stream_ring: deque[bytes] = field(default_factory=lambda: deque(maxlen=2))
+    stream_ring: deque[bytes] = field(default_factory=lambda: deque(maxlen=4))
     ogg_header: bytes = b""
     active_decoder: asyncio.subprocess.Process | None = None
     encoder_proc: asyncio.subprocess.Process | None = None
     producer_task: asyncio.Task[Any] | None = None
     encoder_reader_task: asyncio.Task[Any] | None = None
     _stream_event: asyncio.Event | None = None
+    _encoder_primed: bool = False
     data: dict[str, Any] = field(
         default_factory=lambda: {
             "carousel": [],
@@ -74,12 +75,19 @@ class HubState:
         self.data["stream_gen"] = int(self.data.get("stream_gen", 0)) + 1
         self.stream_ring.clear()
         self.ogg_header = b""
-        for q in list(self.stream_subs):
+        # Close stale listeners with an EOF sentinel so the new track never plays into a dying connection
+        stale = list(self.stream_subs)
+        self.stream_subs.clear()
+        for q in stale:
             while not q.empty():
                 try:
                     q.get_nowait()
                 except asyncio.QueueEmpty:
                     break
+            try:
+                q.put_nowait(b"")
+            except asyncio.QueueFull:
+                pass
         for proc in (self.active_decoder, self.encoder_proc):
             if proc and proc.returncode is None:
                 try:
@@ -128,6 +136,33 @@ class HubState:
     def _reset_clock(self, offset_ms: int = 0, playing: bool = True) -> None:
         self.data["track_offset_ms"] = max(0, int(offset_ms))
         self.data["track_started_at"] = time.time() if playing else 0.0
+
+    async def broadcast_heartbeat(self, position_ms: int) -> None:
+        """Emit a lightweight playback-time heartbeat so player & remote timelines stay sample-accurate."""
+        if not self.ws_clients:
+            return
+        cur = self.current_track()
+        dur = int((cur or {}).get("duration_ms", 0) or 0)
+        pos = max(0, min(position_ms, dur)) if dur > 0 else max(0, position_ms)
+        payload = json.dumps(
+            {
+                "type": "heartbeat",
+                "ratingKey": (cur or {}).get("ratingKey", ""),
+                "position_ms": pos,
+                "duration_ms": dur,
+                "playing": bool(self.data.get("playing")),
+                "server_now": time.time(),
+            }
+        )
+        dead: list[WebSocket] = []
+        for ws in list(self.ws_clients):
+            try:
+                await ws.send_text(payload)
+            except Exception:
+                dead.append(ws)
+        for ws in dead:
+            self.ws_clients.discard(ws)
+            self.ws_players.discard(ws)
 
     async def broadcast(self) -> None:
         self.data["player_connected"] = len(self.ws_players) > 0
@@ -299,9 +334,11 @@ class HubState:
             return self.encoder_proc
         self.ogg_header = b""
         self.stream_ring.clear()
+        self._encoder_primed = False
         enc = await asyncio.create_subprocess_exec(
             "ffmpeg", "-hide_banner", "-loglevel", "error",
             "-fflags", "+nobuffer", "-flags", "+low_delay",
+            "-probesize", "32", "-analyzeduration", "0",
             "-f", "s16le", "-ar", "48000", "-ac", "2", "-i", "pipe:0",
             "-c:a", "libopus", "-b:a", self.cfg.stream_bitrate, "-vbr", "on", "-application", "audio",
             "-page_duration", "200000", "-flush_packets", "1", "-f", "ogg", "pipe:1",
@@ -343,18 +380,21 @@ class HubState:
                         pass
                     continue
 
-                gen_before = self.data["stream_gen"]
+                gen_before = hub_gen = self.data["stream_gen"]
                 src_url, src_headers = await self.provider.resolve_stream_source(trk)
                 if not src_url:
                     await self.advance_after_track_end()
                     continue
 
-                start_sec = self.current_position_ms() / 1000.0
+                # Use the explicit track_offset_ms (0 for fresh tracks, >0 only for seeks/resumes)
+                # so reconnect/buffering latency never causes -ss to clip the start of a song.
+                start_offset_ms = int(self.data.get("track_offset_ms", 0) or 0)
+                start_sec = start_offset_ms / 1000.0
                 hdr_str = "".join(f"{k}: {v}\r\n" for k, v in src_headers.items())
-                ff_args = [
-                    "ffmpeg", "-hide_banner", "-loglevel", "error",
-                    "-re",
-                ]
+                # Decode without -re and pace in Python: this lets us burst an instant 1.8s
+                # pre-roll into Chromium's <audio> buffer on fresh streams so playback begins
+                # at exact 0:00 in ~100ms instead of sitting silent for 2-3 seconds.
+                ff_args = ["ffmpeg", "-hide_banner", "-loglevel", "error"]
                 if hdr_str:
                     ff_args += ["-headers", hdr_str]
                 ff_args += ["-reconnect", "1", "-reconnect_streamed", "1", "-reconnect_delay_max", "2"]
@@ -369,15 +409,40 @@ class HubState:
                 )
                 self.active_decoder = dec
                 interrupted = False
+                pcm_bytes = 0
+                burst_ms = 0 if self._encoder_primed else 1800
+                pace_t0 = 0.0
+                last_hb = 0.0
                 try:
                     assert dec.stdout is not None
                     while self.stream_subs:
                         pcm = await dec.stdout.read(19200)  # 100ms of 48kHz stereo s16le
                         if not pcm:
                             break
+                        if pcm_bytes == 0:
+                            pace_t0 = time.monotonic()
+                            last_hb = pace_t0
+                            self._reset_clock(start_offset_ms, playing=True)
+                            await self.broadcast_heartbeat(start_offset_ms)
                         enc.stdin.write(pcm)
                         await enc.stdin.drain()
-                        if self.data["stream_gen"] != gen_before or not self.data["playing"]:
+                        pcm_bytes += len(pcm)
+
+                        audio_ms = (pcm_bytes * 1000) / 192000.0
+                        if burst_ms and audio_ms >= burst_ms:
+                            self._encoder_primed = True
+                        target_s = max(0.0, (audio_ms - burst_ms) / 1000.0)
+                        sleep_s = target_s - (time.monotonic() - pace_t0)
+                        if sleep_s > 0.005:
+                            await asyncio.sleep(sleep_s)
+
+                        now_mono = time.monotonic()
+                        if now_mono - last_hb >= 7.5:
+                            last_hb = now_mono
+                            heard_ms = start_offset_ms + max(0, int(audio_ms - burst_ms))
+                            self._reset_clock(heard_ms, playing=True)
+                            await self.broadcast_heartbeat(heard_ms)
+                        if self.data["stream_gen"] != hub_gen or not self.data["playing"]:
                             interrupted = True
                             break
                     if not self.stream_subs:

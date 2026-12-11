@@ -32,7 +32,6 @@ let curState = {};
 let activeTab = 'now';
 let curStreamGen = -1;
 let trackHistory = loadHistory();
-let historyPickIndex = null;
 
 /* Virtual track timeline & elapsed/remaining toggle */
 let showRemaining = false;
@@ -52,7 +51,8 @@ function getCurrentDurationMs() {
 function getEstimatedPosMs() {
   const dur = getCurrentDurationMs();
   let pos = stateBaseOffsetMs;
-  if (curState.playing && !audio.paused) {
+  // Only advance the local clock once <audio> has actually buffered enough to output sound
+  if (curState.playing && !audio.paused && audio.readyState >= 3) {
     pos += (Date.now() - stateSyncedAtMs);
   }
   if (dur > 0) pos = Math.min(pos, dur);
@@ -195,14 +195,6 @@ function saveHistory(sync = true) {
   }
 }
 
-function commitPendingSplice() {
-  if (historyPickIndex !== null) {
-    trackHistory.splice(historyPickIndex + 1);
-    historyPickIndex = null;
-    saveHistory(true);
-  }
-}
-
 /* Media Session API for Tesla native media card & steering-wheel controls */
 function updateMediaSession(track, isPlaying) {
   if (!('mediaSession' in navigator)) return;
@@ -244,6 +236,10 @@ function syncPlayButton() {
 for (const ev of ['play', 'playing', 'pause', 'ended', 'emptied', 'error']) {
   audio.addEventListener(ev, syncPlayButton);
 }
+audio.addEventListener('playing', () => {
+  stateSyncedAtMs = Date.now();
+  updateTimelineUI();
+});
 audio.addEventListener('error', () => {
   if (curState.playing) {
     setTimeout(() => {
@@ -297,7 +293,6 @@ function switchTab(tab) {
 }
 
 function selectQueueTrack(idx) {
-  commitPendingSplice();
   if (ws && ws.readyState === 1) {
     ws.send(JSON.stringify({type: 'control', action: 'queue_pick', index: idx}));
   }
@@ -306,25 +301,18 @@ function selectQueueTrack(idx) {
 function selectHistoryTrack(idx) {
   const trk = trackHistory[idx];
   if (!trk) return;
-  historyPickIndex = idx;
   if (ws && ws.readyState === 1) {
     ws.send(JSON.stringify({type: 'now_playing', track: trk, playing: true}));
   }
-  renderTab();
 }
 
 function handleNext() {
-  if (historyPickIndex !== null) commitPendingSplice();
   if (ws && ws.readyState === 1) {
     ws.send(JSON.stringify({type: 'control', action: 'next'}));
   }
 }
 
 function handlePrev() {
-  if (historyPickIndex !== null) {
-    if (historyPickIndex > 0) selectHistoryTrack(historyPickIndex - 1);
-    return;
-  }
   if (ws && ws.readyState === 1) {
     ws.send(JSON.stringify({type: 'control', action: 'prev'}));
   }
@@ -351,7 +339,7 @@ function togglePlay() {
 
 function makeTrackRow(trk, opts) {
   const row = document.createElement('div');
-  row.className = 'track-row' + (opts.pendingSplice ? ' pending-splice' : '');
+  row.className = 'track-row';
   row.onclick = opts.onClick;
 
   if (opts.indexLabel !== undefined) {
@@ -500,7 +488,6 @@ function renderTab() {
     for (let idx = trackHistory.length - 1; idx >= 0; idx--) {
       const trk = trackHistory[idx];
       list.appendChild(makeTrackRow(trk, {
-        pendingSplice: historyPickIndex !== null && idx > historyPickIndex,
         onClick: () => selectHistoryTrack(idx),
       }));
     }
@@ -521,12 +508,9 @@ function render(st) {
   stateBaseOffsetMs = baseMs;
   stateSyncedAtMs = Date.now();
 
-  if (Array.isArray(curState.history) && curState.history.length > 0 && historyPickIndex === null) {
+  if (Array.isArray(curState.history) && curState.history.length > 0) {
     trackHistory = curState.history.slice(-MAX_HISTORY);
     saveHistory(false);
-  }
-  if (!curState.override_track && historyPickIndex !== null) {
-    commitPendingSplice();
   }
 
   const active = curState.override_track || curState.current_track || null;
@@ -568,7 +552,6 @@ function toggleRemoteMode() {
   }
 }
 
-
 function connectWS() {
   const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
   const sep = tokQ ? '&' : '?';
@@ -579,7 +562,26 @@ function connectWS() {
   };
   ws.onmessage = (e) => {
     const msg = JSON.parse(e.data);
-    if (msg.type === 'state') render(msg.state);
+    if (msg.type === 'state') {
+      render(msg.state);
+    } else if (msg.type === 'heartbeat') {
+      stateBaseOffsetMs = Number(msg.position_ms || 0);
+      stateSyncedAtMs = Date.now();
+      updateTimelineUI();
+      if ('mediaSession' in navigator && typeof navigator.mediaSession.setPositionState === 'function') {
+        const durSec = Number(msg.duration_ms || 0) / 1000;
+        const posSec = Math.min(durSec, Math.max(0, stateBaseOffsetMs / 1000));
+        if (durSec > 0) {
+          try {
+            navigator.mediaSession.setPositionState({
+              duration: durSec,
+              playbackRate: msg.playing ? 1.0 : 0.0,
+              position: posSec,
+            });
+          } catch {}
+        }
+      }
+    }
   };
   ws.onclose = () => {
     wsBadge.textContent = 'Reconnecting...';
