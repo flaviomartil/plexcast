@@ -1,0 +1,814 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>PlexCast — Self-Hosted Plex Music for In-Car Browsers</title>
+<meta name="description" content="A lightweight, self-hosted Plex music player for Tesla & in-car browsers with a mobile remote, Face ID QR pairing, continuous Ogg/Opus streaming, and 11 Atom-friendly visualizers.">
+<link rel="icon" type="image/x-icon" href="favicon.ico">
+<link rel="icon" type="image/png" href="favicon.png">
+<style>
+  :root {
+    --bg: #0a0d13;
+    --surface: #131a26;
+    --surface2: #1b2436;
+    --navbg: #0e131d;
+    --acc: #00d4ff;
+    --green: #1ed760;
+    --txt: #f2f5f9;
+    --sub: #94a3b8;
+    --border: rgba(255, 255, 255, 0.08);
+    --font: "Inter", -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto, sans-serif;
+    --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html { scroll-behavior: smooth; }
+  body {
+    background: var(--bg);
+    color: var(--txt);
+    font-family: var(--font);
+    line-height: 1.6;
+    -webkit-font-smoothing: antialiased;
+  }
+  a { color: var(--acc); text-decoration: none; }
+  a:hover { text-decoration: underline; }
+  code {
+    font-family: var(--mono);
+    font-size: 0.88em;
+    background: var(--surface2);
+    border: 1px solid var(--border);
+    padding: 2px 6px;
+    border-radius: 6px;
+    color: #cdefff;
+  }
+  pre {
+    background: #070a0f;
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 16px 18px;
+    overflow-x: auto;
+    font-family: var(--mono);
+    font-size: 13.5px;
+    line-height: 1.55;
+    color: #dbeafe;
+  }
+  pre code {
+    background: none;
+    border: none;
+    padding: 0;
+    font-size: inherit;
+    color: inherit;
+  }
+
+  /* Top Nav */
+  nav.topbar {
+    position: sticky;
+    top: 0;
+    z-index: 40;
+    background: rgba(14, 19, 29, 0.88);
+    backdrop-filter: blur(12px);
+    border-bottom: 1px solid var(--border);
+  }
+  .nav-inner {
+    max-width: 1080px;
+    margin: 0 auto;
+    padding: 12px 20px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+  }
+  .brand {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    font-weight: 800;
+    letter-spacing: 0.08em;
+    font-size: 15px;
+    color: var(--txt);
+    text-decoration: none;
+  }
+  .brand img { width: 28px; height: 28px; border-radius: 7px; }
+  .nav-links {
+    display: flex;
+    align-items: center;
+    gap: 18px;
+    font-size: 14px;
+    flex-wrap: wrap;
+  }
+  .nav-links a { color: var(--sub); font-weight: 500; }
+  .nav-links a:hover { color: var(--txt); text-decoration: none; }
+  .btn-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    padding: 8px 16px;
+    border-radius: 999px;
+    font-weight: 700;
+    font-size: 14px;
+    border: 1px solid var(--border);
+    background: var(--surface);
+    color: var(--txt);
+    transition: transform 0.12s ease, border-color 0.15s ease, background 0.15s ease;
+  }
+  .btn-pill:hover {
+    text-decoration: none;
+    border-color: var(--acc);
+    transform: translateY(-1px);
+  }
+  .btn-pill.primary {
+    background: var(--acc);
+    color: #061018;
+    border-color: var(--acc);
+  }
+  .btn-pill.primary:hover {
+    background: #38e0ff;
+  }
+
+  /* Layout */
+  .wrap {
+    max-width: 1080px;
+    margin: 0 auto;
+    padding: 0 20px;
+  }
+  section {
+    padding: 56px 0;
+    border-top: 1px solid var(--border);
+  }
+  section:first-of-type { border-top: none; }
+
+  /* Hero */
+  .hero {
+    padding: 56px 0 44px;
+    background:
+      radial-gradient(640px 260px at 50% 0%, rgba(0, 212, 255, 0.14), transparent 70%),
+      radial-gradient(480px 220px at 85% 10%, rgba(30, 215, 96, 0.08), transparent 70%);
+  }
+  .eyebrow {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 12.5px;
+    font-weight: 700;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: var(--acc);
+    background: rgba(0, 212, 255, 0.10);
+    border: 1px solid rgba(0, 212, 255, 0.28);
+    padding: 5px 12px;
+    border-radius: 999px;
+    margin-bottom: 18px;
+  }
+  .eyebrow .dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: var(--green);
+    box-shadow: 0 0 8px var(--green);
+  }
+  h1 {
+    font-size: clamp(32px, 5vw, 50px);
+    line-height: 1.12;
+    font-weight: 800;
+    letter-spacing: -0.02em;
+    max-width: 820px;
+    margin-bottom: 16px;
+  }
+  .grad {
+    background: linear-gradient(90deg, var(--acc), var(--green));
+    -webkit-background-clip: text;
+    background-clip: text;
+    color: transparent;
+  }
+  .lead {
+    font-size: 18px;
+    color: var(--sub);
+    max-width: 740px;
+    margin-bottom: 26px;
+  }
+  .cta-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 12px;
+    margin-bottom: 36px;
+  }
+
+  /* Screenshot Showcase */
+  .showcase {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 18px;
+    padding: 16px;
+    box-shadow: 0 24px 60px rgba(0, 0, 0, 0.45);
+  }
+  .shot-tabs {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-bottom: 14px;
+  }
+  .shot-tab {
+    background: var(--navbg);
+    color: var(--sub);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 8px 14px;
+    font-family: inherit;
+    font-size: 13px;
+    font-weight: 700;
+    letter-spacing: 0.03em;
+    cursor: pointer;
+    transition: all 0.15s ease;
+  }
+  .shot-tab:hover { color: var(--txt); border-color: rgba(255,255,255,0.2); }
+  .shot-tab.active {
+    background: rgba(0, 212, 255, 0.14);
+    color: var(--acc);
+    border-color: rgba(0, 212, 255, 0.5);
+  }
+  .shot-frame {
+    position: relative;
+    border-radius: 12px;
+    overflow: hidden;
+    border: 1px solid var(--border);
+    background: #05070b;
+  }
+  .shot-frame img {
+    display: none;
+    width: 100%;
+    height: auto;
+  }
+  .shot-frame img.active { display: block; }
+  .shot-caption {
+    margin-top: 12px;
+    font-size: 14px;
+    color: var(--sub);
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 12px;
+    flex-wrap: wrap;
+  }
+  .shot-caption strong { color: var(--txt); }
+
+  /* Headings & Cards */
+  h2 {
+    font-size: clamp(24px, 3.2vw, 32px);
+    font-weight: 800;
+    letter-spacing: -0.015em;
+    margin-bottom: 10px;
+  }
+  .section-sub {
+    color: var(--sub);
+    font-size: 16px;
+    max-width: 740px;
+    margin-bottom: 26px;
+  }
+  h3 {
+    font-size: 17px;
+    font-weight: 700;
+    margin-bottom: 8px;
+    color: var(--txt);
+  }
+  .grid-2 {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+    gap: 18px;
+  }
+  .grid-3 {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(250px, 1fr));
+    gap: 16px;
+  }
+  .card {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 16px;
+    padding: 20px 22px;
+  }
+  .card p, .card li { color: var(--sub); font-size: 14.5px; }
+  .card ul { padding-left: 18px; margin-top: 8px; }
+  .card li { margin-bottom: 6px; }
+  .tag {
+    display: inline-block;
+    font-size: 11.5px;
+    font-weight: 700;
+    letter-spacing: 0.05em;
+    text-transform: uppercase;
+    padding: 3px 9px;
+    border-radius: 999px;
+    margin-bottom: 10px;
+    background: rgba(0, 212, 255, 0.12);
+    color: var(--acc);
+    border: 1px solid rgba(0, 212, 255, 0.3);
+  }
+  .tag.green {
+    background: rgba(30, 215, 96, 0.12);
+    color: var(--green);
+    border-color: rgba(30, 215, 96, 0.3);
+  }
+
+  /* Install Tabs */
+  .install-tabs {
+    display: flex;
+    gap: 8px;
+    margin-bottom: 14px;
+    flex-wrap: wrap;
+  }
+  .install-panel { display: none; }
+  .install-panel.active { display: block; }
+
+  /* Callout */
+  .callout {
+    background: linear-gradient(135deg, rgba(0, 212, 255, 0.09), rgba(30, 215, 96, 0.06));
+    border: 1px solid rgba(0, 212, 255, 0.28);
+    border-radius: 14px;
+    padding: 16px 20px;
+    margin-top: 18px;
+    font-size: 14.5px;
+    color: var(--txt);
+  }
+  .callout strong { color: var(--acc); }
+
+  /* Architecture Diagram */
+  .arch-box {
+    background: var(--navbg);
+    border: 1px solid var(--border);
+    border-radius: 16px;
+    padding: 20px;
+    margin-bottom: 22px;
+    overflow-x: auto;
+  }
+  .arch-box svg {
+    display: block;
+    width: 100%;
+    min-width: 680px;
+    height: auto;
+  }
+
+  /* Compatibility Table */
+  .table-wrap {
+    overflow-x: auto;
+    border: 1px solid var(--border);
+    border-radius: 14px;
+    background: var(--surface);
+  }
+  table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 14px;
+    text-align: left;
+  }
+  th, td {
+    padding: 13px 16px;
+    border-bottom: 1px solid var(--border);
+    vertical-align: top;
+  }
+  th {
+    background: var(--navbg);
+    color: var(--acc);
+    font-size: 12px;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    font-weight: 700;
+  }
+  tr:last-child td { border-bottom: none; }
+  td { color: var(--sub); }
+  td strong { color: var(--txt); }
+  .status-ok {
+    display: inline-block;
+    padding: 2px 8px;
+    border-radius: 999px;
+    font-size: 12px;
+    font-weight: 700;
+    background: rgba(30, 215, 96, 0.14);
+    color: var(--green);
+    border: 1px solid rgba(30, 215, 96, 0.35);
+  }
+  .status-wanted {
+    display: inline-block;
+    padding: 2px 8px;
+    border-radius: 999px;
+    font-size: 12px;
+    font-weight: 700;
+    background: rgba(0, 212, 255, 0.10);
+    color: var(--acc);
+    border: 1px solid rgba(0, 212, 255, 0.30);
+  }
+
+  /* Footer */
+  footer {
+    border-top: 1px solid var(--border);
+    padding: 36px 0 48px;
+    color: var(--sub);
+    font-size: 14px;
+  }
+  .foot-inner {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 14px;
+  }
+</style>
+</head>
+<body>
+
+<nav class="topbar">
+  <div class="nav-inner">
+    <a class="brand" href="#">
+      <img src="favicon.png" alt="PlexCast icon">
+      <span>PLEXCAST</span>
+    </a>
+    <div class="nav-links">
+      <a href="#getting-started">Getting Started</a>
+      <a href="#architecture">Architecture</a>
+      <a href="#environments">Hardware &amp; Testers</a>
+      <a href="#prerequisites">Prerequisites</a>
+      <a class="btn-pill" href="https://github.com/sajacy/plexcast" target="_blank" rel="noopener">GitHub Repo &rarr;</a>
+    </div>
+  </div>
+</nav>
+
+<header class="hero">
+  <div class="wrap">
+    <div class="eyebrow"><span class="dot"></span> Self-Hosted In-Car Music · Open Source</div>
+    <h1>Your own <span class="grad">Plex radio station</span> built for an Intel Atom Tesla browser.</h1>
+    <p class="lead">
+      I just wanted to play my home Plex music library in my 2021 Tesla Model Y without fighting Bluetooth or paying for yet another streaming subscription. Along the way it turned into a continuous Icecast-style Ogg/Opus streamer, a Spotify-style phone remote, Face ID QR pairing, VH1-style trivia bubbles, and 11 ridiculously low-CPU visualizers.
+    </p>
+    <div class="cta-row">
+      <a class="btn-pill primary" href="#getting-started">Get Started in 5 Min</a>
+      <a class="btn-pill" href="https://github.com/sajacy/plexcast" target="_blank" rel="noopener">View Source on GitHub</a>
+      <a class="btn-pill" href="#environments">Help Test Your Car &rarr;</a>
+    </div>
+
+    <div class="showcase">
+      <div class="shot-tabs" role="tablist">
+        <button class="shot-tab active" data-shot="playing-now">Playing Now + Nuggets</button>
+        <button class="shot-tab" data-shot="visualizer">11-Mode Visualizer Drawer</button>
+        <button class="shot-tab" data-shot="queue">Car-Friendly Queue</button>
+        <button class="shot-tab" data-shot="remote">Embedded / Mobile Remote</button>
+      </div>
+      <div class="shot-frame">
+        <img id="shot-playing-now" class="active" src="screenshots/playing-now.png" alt="PlexCast Playing Now tab with cover art, audio source pill, and Insightful Nuggets bubbles">
+        <img id="shot-visualizer" src="screenshots/visualizer.png" alt="PlexCast slide-up visualizer drawer in Outrun synthwave mode">
+        <img id="shot-queue" src="screenshots/queue.png" alt="PlexCast Queue tab with tappable upcoming tracks">
+        <img id="shot-remote" src="screenshots/remote.png" alt="PlexCast Remote view with shelves, search bar, and tabs">
+      </div>
+      <div class="shot-caption">
+        <span id="shotCaptionText"><strong>Playing Now:</strong> Centered artwork, source bitrate badge, album bio, and VH1-style Insightful Nuggets (optional local Ollama).</span>
+        <span>Captured live at 1280&times;800 · Dark Mode</span>
+      </div>
+    </div>
+  </div>
+</header>
+
+<section id="getting-started">
+  <div class="wrap">
+    <h2>Getting Started</h2>
+    <p class="section-sub">
+      It's a single FastAPI app (<code>app.py</code>) plus two dependency-free HTML frontends and <code>ffmpeg</code>. Pick Docker if you want zero setup friction, or run it straight on Linux with systemd.
+    </p>
+
+    <div class="install-tabs">
+      <button class="shot-tab active" data-install="docker">Docker Compose (Recommended)</button>
+      <button class="shot-tab" data-install="python">Raw Python + systemd</button>
+    </div>
+
+    <div id="install-docker" class="install-panel active">
+      <pre><code>git clone https://github.com/sajacy/plexcast.git
+cd plexcast
+cp config.example.env .env
+# Edit .env: set PLEX_URL, PLEX_TOKEN, PLEX_MUSIC_SECTION, RP_ID, RP_ORIGIN
+
+docker compose up -d</code></pre>
+      <p style="color:var(--sub);font-size:14px;margin-top:10px;">
+        The included <code>Dockerfile</code> bundles Python 3.12 + <code>ffmpeg</code> (with <code>libopus</code>) and persists your WebAuthn passkeys in a Docker volume (<code>/data/passkeys.json</code>).
+      </p>
+    </div>
+
+    <div id="install-python" class="install-panel">
+      <pre><code>sudo apt install ffmpeg python3-venv
+git clone https://github.com/sajacy/plexcast.git /opt/plexcast
+cd /opt/plexcast
+python3 -m venv .venv &amp;&amp; .venv/bin/pip install -r requirements.txt
+
+sudo mkdir -p /etc/plexcast
+sudo cp config.example.env /etc/plexcast/env
+sudo chmod 600 /etc/plexcast/env   # fill in Plex &amp; domain settings
+
+sudo cp plexcast.service /etc/systemd/system/plexcast.service
+sudo systemctl enable --now plexcast</code></pre>
+    </div>
+
+    <h3 style="margin-top:32px;margin-bottom:12px;">Configuring <code>.env</code> (What Each Value Means)</h3>
+    <div class="table-wrap" style="margin-bottom:28px;">
+      <table>
+        <thead>
+          <tr>
+            <th>Variable</th>
+            <th>What It Represents</th>
+            <th>How to Find / Set It</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><code>PLEX_URL</code></td>
+            <td>Base LAN URL of your Plex Media Server.</td>
+            <td>Use your server's LAN IP and port <code>32400</code>, e.g. <code>http://192.168.1.100:32400</code>.</td>
+          </tr>
+          <tr>
+            <td><code>PLEX_TOKEN</code></td>
+            <td>Your Plex <code>X-Plex-Token</code> (stays server-side; never sent to browsers).</td>
+            <td>In Plex Web, click <strong>&hellip; &rarr; Get Info &rarr; View XML</strong> on any song and copy the <code>X-Plex-Token=...</code> query param from the address bar.</td>
+          </tr>
+          <tr>
+            <td><code>PLEX_MUSIC_SECTION</code></td>
+            <td>Numeric library ID of your Plex Music section (e.g. <code>1</code> or <code>4</code>).</td>
+            <td>Open <code>$PLEX_URL/library/sections?X-Plex-Token=$PLEX_TOKEN</code> (or <code>grep 'type="artist"'</code>) and use the <code>key="…"</code> number.</td>
+          </tr>
+          <tr>
+            <td><code>RP_ID</code></td>
+            <td>WebAuthn <strong>Relying Party ID</strong> for Passkeys (Face ID / Touch ID).</td>
+            <td>Set to your bare public hostname &mdash; <strong>no</strong> <code>https://</code>, no port, no path (e.g. <code>music.example.com</code>).</td>
+          </tr>
+          <tr>
+            <td><code>RP_ORIGIN</code></td>
+            <td>Full HTTPS origin used to verify Passkeys and generate QR unlock links.</td>
+            <td>Same domain with <code>https://</code> and no trailing slash (e.g. <code>https://music.example.com</code>).</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+    <p style="color:var(--sub);font-size:13.5px;margin-top:-18px;margin-bottom:14px;">
+      Optional knobs in <code>config.example.env</code>: <code>LAN_PREFIXES</code> (trusted LAN/VPN IP prefixes for pairing), <code>STREAM_BITRATE</code> (default <code>112k</code> Opus), and <code>OLLAMA_URL</code> / <code>OLLAMA_MODEL</code> (for Insightful Nuggets).
+    </p>
+    <pre style="margin-bottom:28px;"><code># Example .env
+PLEX_URL=http://192.168.1.100:32400
+PLEX_TOKEN=AbCdEf123456GhIjKl78
+PLEX_MUSIC_SECTION=4
+
+RP_ID=music.example.com
+RP_ORIGIN=https://music.example.com
+
+# Optional: trusted home LAN + WireGuard subnet, Opus bitrate, local Ollama
+LAN_PREFIXES=127.,192.168.1.,10.8.0.
+STREAM_BITRATE=112k
+OLLAMA_URL=http://127.0.0.1:11434
+OLLAMA_MODEL=qwen2.5:3b</code></pre>
+
+    <h3 style="margin-top:32px;margin-bottom:12px;">VPN, Router WAN &amp; DNS Setup</h3>
+    <div class="grid-2">
+      <div class="card">
+        <span class="tag">WAN + Reverse Proxy</span>
+        <h3>1. Expose HTTPS with an RSA 2048 Cert</h3>
+        <p>
+          Point a domain (e.g. DuckDNS or your own DNS) at your home WAN IP and port-forward <code>443</code> to a reverse proxy.
+          Older embedded Chromium browsers (including Tesla's) reject Let's Encrypt's 4-cert ECDSA chain—forcing <strong>RSA 2048</strong> solves *"Connection is not secure"* instantly:
+        </p>
+        <pre style="margin-top:12px;"><code>music.example.com {
+    tls {
+        key_type rsa2048
+    }
+    handle /car/* {
+        reverse_proxy 127.0.0.1:8090
+    }
+}</code></pre>
+      </div>
+      <div class="card">
+        <span class="tag green">LAN / WireGuard VPN</span>
+        <h3>2. Keep Admin &amp; Pairing Behind Your VPN</h3>
+        <p>
+          Your car connects over cellular to <code>/car/player</code>, which starts <strong>locked behind a QR screen</strong>. Meanwhile, your phone stays on home Wi-Fi or a <strong>WireGuard VPN</strong>:
+        </p>
+        <ul>
+          <li><code>LAN_PREFIXES=127.,192.168.,10.</code> defines which IPs are trusted to register Passkeys and approve QR unlocks.</li>
+          <li>Random visitors who stumble onto your public URL only ever see a locked QR code—they can't register a Passkey or touch your Plex library.</li>
+          <li>Your <code>PLEX_TOKEN</code> never leaves the server; audio and artwork are proxied cleanly.</li>
+        </ul>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section id="architecture">
+  <div class="wrap">
+    <h2>System Architecture</h2>
+    <p class="section-sub">
+      Why an Icecast-style continuous Ogg/Opus stream instead of normal HTML5 track-by-track MP3s? Because when you minimize the Tesla browser to check navigation, Chromium suspends JS timers—so track 1 finishes and silence ensues. With a single server-side <code>ffmpeg</code> Opus radio stream, audio keeps playing and advancing tracks even in the background.
+    </p>
+
+    <div class="arch-box">
+      <svg viewBox="0 0 920 290" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="PlexCast System Architecture Diagram">
+        <defs>
+          <marker id="arr" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+            <path d="M 0 1 L 10 5 L 0 9 z" fill="#00d4ff"/>
+          </marker>
+          <marker id="arr-g" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+            <path d="M 0 1 L 10 5 L 0 9 z" fill="#1ed760"/>
+          </marker>
+        </defs>
+
+        <!-- Trust boundary -->
+        <rect x="330" y="14" width="576" height="262" rx="16" fill="rgba(30,215,96,0.04)" stroke="rgba(30,215,96,0.35)" stroke-dasharray="6 5"/>
+        <text x="348" y="36" fill="#1ed760" font-size="11" font-weight="700" font-family="Inter, sans-serif" letter-spacing="1">HOME LAN / WIREGUARD VPN TRUST BOUNDARY</text>
+
+        <!-- Car Player -->
+        <rect x="16" y="32" width="248" height="106" rx="12" fill="#131a26" stroke="#00d4ff" stroke-width="1.5"/>
+        <text x="32" y="58" fill="#00d4ff" font-size="12" font-weight="800" font-family="Inter, sans-serif">CAR PLAYER (/car/player)</text>
+        <text x="32" y="80" fill="#f2f5f9" font-size="12" font-family="Inter, sans-serif">Tesla Browser (Cellular / HTTPS)</text>
+        <text x="32" y="99" fill="#94a3b8" font-size="11.5" font-family="Inter, sans-serif">• Single &lt;audio&gt; Ogg/Opus stream</text>
+        <text x="32" y="117" fill="#94a3b8" font-size="11.5" font-family="Inter, sans-serif">• MediaSession + 11 Canvas visualizers</text>
+
+        <!-- Mobile Remote -->
+        <rect x="16" y="162" width="248" height="104" rx="12" fill="#131a26" stroke="#1ed760" stroke-width="1.5"/>
+        <text x="32" y="188" fill="#1ed760" font-size="12" font-weight="800" font-family="Inter, sans-serif">PHONE REMOTE (/car/remote)</text>
+        <text x="32" y="210" fill="#f2f5f9" font-size="12" font-family="Inter, sans-serif">iPhone Safari / PWA (Over WireGuard)</text>
+        <text x="32" y="229" fill="#94a3b8" font-size="11.5" font-family="Inter, sans-serif">• Scans car QR &rarr; Face ID Passkey</text>
+        <text x="32" y="247" fill="#94a3b8" font-size="11.5" font-family="Inter, sans-serif">• Shelves, grouped search, queue</text>
+
+        <!-- PlexCast Hub -->
+        <rect x="352" y="56" width="250" height="202" rx="12" fill="#131a26" stroke="rgba(255,255,255,0.22)" stroke-width="1.5"/>
+        <text x="368" y="82" fill="#f2f5f9" font-size="13" font-weight="800" font-family="Inter, sans-serif">PLEXCAST SERVER (FastAPI)</text>
+        <text x="368" y="102" fill="#00d4ff" font-size="11.5" font-family="Inter, sans-serif">Caddy RSA-2048 &rarr; :8090</text>
+        <text x="368" y="128" fill="#94a3b8" font-size="11.5" font-family="Inter, sans-serif">• WebAuthn Passkey + QR Auth</text>
+        <text x="368" y="148" fill="#94a3b8" font-size="11.5" font-family="Inter, sans-serif">• WebSocket /car/ws state sync</text>
+        <text x="368" y="168" fill="#94a3b8" font-size="11.5" font-family="Inter, sans-serif">• ffmpeg Ogg/Opus live pipeline</text>
+        <text x="368" y="188" fill="#94a3b8" font-size="11.5" font-family="Inter, sans-serif">• Auto-Radio (last 10 tracks)</text>
+        <text x="368" y="208" fill="#94a3b8" font-size="11.5" font-family="Inter, sans-serif">• Artwork proxy (no token leak)</text>
+        <text x="368" y="232" fill="#1ed760" font-size="11.5" font-family="Inter, sans-serif">HttpOnly car_session cookie</text>
+
+        <!-- Plex Server -->
+        <rect x="668" y="56" width="218" height="92" rx="12" fill="#131a26" stroke="rgba(255,255,255,0.18)"/>
+        <text x="684" y="82" fill="#f2f5f9" font-size="12.5" font-weight="800" font-family="Inter, sans-serif">PLEX MEDIA SERVER</text>
+        <text x="684" y="104" fill="#94a3b8" font-size="11.5" font-family="Inter, sans-serif">• Music library, stations, search</text>
+        <text x="684" y="124" fill="#94a3b8" font-size="11.5" font-family="Inter, sans-serif">• Source FLAC / MP3 / ALAC</text>
+
+        <!-- Ollama -->
+        <rect x="668" y="168" width="218" height="90" rx="12" fill="#131a26" stroke="rgba(255,255,255,0.14)" stroke-dasharray="4 3"/>
+        <text x="684" y="194" fill="#f2f5f9" font-size="12" font-weight="800" font-family="Inter, sans-serif">LOCAL OLLAMA (Optional)</text>
+        <text x="684" y="216" fill="#94a3b8" font-size="11.5" font-family="Inter, sans-serif">• Generates VH1-style trivia</text>
+        <text x="684" y="236" fill="#94a3b8" font-size="11.5" font-family="Inter, sans-serif">• 5% chance of a terrible pun</text>
+
+        <!-- Arrows -->
+        <line x1="264" y1="84" x2="348" y2="108" stroke="#00d4ff" stroke-width="2" marker-end="url(#arr)" marker-start="url(#arr)"/>
+        <text x="272" y="76" fill="#00d4ff" font-size="10.5" font-family="Inter, sans-serif">Opus + WS</text>
+
+        <line x1="264" y1="214" x2="348" y2="190" stroke="#1ed760" stroke-width="2" marker-end="url(#arr-g)" marker-start="url(#arr-g)"/>
+        <text x="268" y="232" fill="#1ed760" font-size="10.5" font-family="Inter, sans-serif">Passkey + API</text>
+
+        <line x1="602" y1="104" x2="664" y2="104" stroke="#00d4ff" stroke-width="2" marker-end="url(#arr)" marker-start="url(#arr)"/>
+        <line x1="602" y1="212" x2="664" y2="212" stroke="#94a3b8" stroke-width="1.5" stroke-dasharray="4 3" marker-end="url(#arr)"/>
+      </svg>
+    </div>
+
+    <div class="grid-3">
+      <div class="card">
+        <h3>Player &amp; Visualizers</h3>
+        <p>
+          Designed for big car-friendly taps: <strong>Playing Now</strong>, <strong>Queue</strong>, and <strong>100-track History</strong> tabs, an embedded <strong>Remote</strong> toggle, automatic Day/Night theme, and a slide-up visualizer drawer capped at 30 FPS with precomputed LUTs so Intel Atom stays cool.
+        </p>
+      </div>
+      <div class="card">
+        <h3>QR + Passkey Unlock</h3>
+        <p>
+          No typing passwords on a dashboard keyboard. Scan the car's rotating QR code with your iPhone (over VPN/LAN), confirm with Face ID, and the car browser unlocks automatically via WebSocket + a 24-hour <code>HttpOnly</code> cookie.
+        </p>
+      </div>
+      <div class="card">
+        <h3>Auto-Radio &amp; Nuggets</h3>
+        <p>
+          When your queue runs dry, PlexCast builds a fresh 25-track radio seeded from the genres and similar artists of your last 10 songs. Meanwhile, optional local Ollama drops VH1 Pop-Up Video–style trivia bubbles while the track plays.
+        </p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section id="environments">
+  <div class="wrap">
+    <h2>Tested Environments &amp; Call for Testers</h2>
+    <p class="section-sub">
+      I only own one car and one homelab box, so I'd genuinely love help testing PlexCast on other vehicles, smart displays, and servers. If you try it out, open an issue or PR to add your setup to the compatibility table!
+    </p>
+
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>Model / Platform</th>
+            <th>Server Hardware</th>
+            <th>Audio &amp; Controls</th>
+            <th>Status &amp; Notes</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><strong>2021 Tesla Model Y</strong><br>MCU2 (Intel Atom)</td>
+            <td><strong>Dell OptiPlex 7090</strong><br>Intel i7-11700T (Proxmox LXC)</td>
+            <td>Live Ogg/Opus (<code>112k</code>), <strong>steering-wheel prev/next/pause</strong>, native Tesla media player metadata</td>
+            <td><span class="status-ok">Daily Driven</span><br>30 FPS visualizers run smoothly; YouTube redirect fullscreen works in Park.</td>
+          </tr>
+          <tr>
+            <td><strong>Google Nest Hub Max</strong><br>Home Assistant Lovelace Cast</td>
+            <td><strong>Dell OptiPlex 7090</strong><br>Intel i7-11700T</td>
+            <td>Touch UI + live Opus audio synced with car/remote</td>
+            <td><span class="status-ok">Tested</span><br>Auto-unlocks on LAN; can be triggered by voice via Home Assistant.</td>
+          </tr>
+          <tr>
+            <td><strong>Tesla MCU3 (AMD Ryzen)</strong><br>Model 3 / Y / S / X / Cybertruck</td>
+            <td><em>Your server here</em></td>
+            <td>Expected to work (and probably fly!)</td>
+            <td><span class="status-wanted">Testers Wanted</span><br>Curious how the 11 visualizers and native fullscreen behave on Ryzen.</td>
+          </tr>
+          <tr>
+            <td><strong>Rivian / Android Automotive / CarPlay Web</strong></td>
+            <td><em>Pi 4/5, N100, Unraid, Docker...</em></td>
+            <td>Ogg/Opus + MediaSession</td>
+            <td><span class="status-wanted">Testers Wanted</span><br>Especially curious about Opus support and background audio behavior.</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+
+    <div class="callout">
+      <strong>Want to add your rig to this table?</strong> Drop a quick report on <a href="https://github.com/sajacy/plexcast/issues" target="_blank" rel="noopener">GitHub Issues</a> (or send a PR editing <code>docs/index.html</code>) with your car/browser, server CPU, and whether steering-wheel controls and background audio work!
+    </div>
+  </div>
+</section>
+
+<section id="prerequisites">
+  <div class="wrap">
+    <h2>Prerequisites &amp; Other Music Backends</h2>
+    <p class="section-sub">
+      PlexCast started as a weekend itch-scratcher for my own Plex server, so it's intentionally small and hackable.
+    </p>
+
+    <div class="grid-2">
+      <div class="card">
+        <span class="tag">What You Need Today</span>
+        <h3>Prerequisites</h3>
+        <ul>
+          <li><strong>Plex Media Server</strong> with a Music library (local or LAN).</li>
+          <li><strong><code>ffmpeg</code> with <code>libopus</code></strong> (already baked into the Docker image).</li>
+          <li><strong>HTTPS domain + RSA 2048 cert</strong> (for Tesla TLS compatibility &amp; WebAuthn Passkeys).</li>
+          <li><strong>LAN or VPN (e.g. WireGuard)</strong> on your phone for secure Passkey pairing.</li>
+          <li><em>Optional:</em> Local <strong>Ollama</strong> (e.g. <code>qwen2.5:3b</code>) for Insightful Nuggets trivia bubbles.</li>
+        </ul>
+      </div>
+      <div class="card">
+        <span class="tag green">Help Wanted / PRs Welcome</span>
+        <h3>Beyond Plex? (Jellyfin, Navidrome, Subsonic...)</h3>
+        <p>
+          Right now the backend talks to Plex via <code>plexcast/providers/plex.py</code> behind a small <code>MusicProvider</code> protocol in <code>plexcast/providers/base.py</code>. Nothing in the player, remote, Opus streamer, or Passkey auth actually cares that Plex is behind it!
+        </p>
+        <p style="margin-top:10px;">
+          Would you use PlexCast with <strong>Jellyfin</strong>, <strong>Navidrome / OpenSubsonic</strong>, <strong>Emby</strong>, or plain local folders? Let me know in <a href="https://github.com/sajacy/plexcast/issues" target="_blank" rel="noopener">GitHub Issues</a>—or feel free to open a PR to abstract the library provider!
+        </p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<footer>
+  <div class="wrap foot-inner">
+    <div>
+      <strong>PlexCast</strong> · MIT Licensed · Built for fun, tested on commutes.
+    </div>
+    <div style="display:flex;gap:18px;flex-wrap:wrap;">
+      <a href="https://github.com/sajacy/plexcast" target="_blank" rel="noopener">GitHub</a>
+      <a href="https://github.com/sajacy/plexcast/issues" target="_blank" rel="noopener">Report a Test / Request a Backend</a>
+      <a href="https://github.com/sajacy/plexcast/blob/main/LICENSE" target="_blank" rel="noopener">MIT License</a>
+    </div>
+  </div>
+</footer>
+
+<script>
+  const CAPTIONS = {
+    'playing-now': '<strong>Playing Now:</strong> Centered artwork, source bitrate badge, album bio, and VH1-style Insightful Nuggets (optional local Ollama).',
+    'visualizer': '<strong>Visualizer Drawer:</strong> 11 low-CPU Canvas 2D modes (Winamp with 4 tap-to-swap styles, Outrun, Terrain, Warp, Radar, Ripples, and more).',
+    'queue': '<strong>Queue &amp; History:</strong> Big car-friendly tappable rows—tap any upcoming track to jump right to it, or browse 100 tracks of local history.',
+    'remote': '<strong>Mobile &amp; Embedded Remote:</strong> Spotify/Plexamp-style shelves, grouped search (Artists, Albums, Playlists, Songs), and live QR Passkey pairing.'
+  };
+
+  document.querySelectorAll('.shot-tab[data-shot]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const id = btn.dataset.shot;
+      document.querySelectorAll('.shot-tab[data-shot]').forEach(b => b.classList.toggle('active', b === btn));
+      document.querySelectorAll('.shot-frame img').forEach(img => img.classList.toggle('active', img.id === 'shot-' + id));
+      const cap = document.getElementById('shotCaptionText');
+      if (cap && CAPTIONS[id]) cap.innerHTML = CAPTIONS[id];
+    });
+  });
+
+  document.querySelectorAll('.shot-tab[data-install]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const id = btn.dataset.install;
+      document.querySelectorAll('.shot-tab[data-install]').forEach(b => b.classList.toggle('active', b === btn));
+      document.querySelectorAll('.install-panel').forEach(p => p.classList.toggle('active', p.id === 'install-' + id));
+    });
+  });
+</script>
+</body>
+</html>
