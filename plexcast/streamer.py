@@ -33,7 +33,9 @@ class HubState:
     producer_task: asyncio.Task[Any] | None = None
     encoder_reader_task: asyncio.Task[Any] | None = None
     _stream_event: asyncio.Event | None = None
+    _state_lock: asyncio.Lock | None = None
     _encoder_primed: bool = False
+    _scrobbled_token: str = ""
     data: dict[str, Any] = field(
         default_factory=lambda: {
             "carousel": [],
@@ -52,19 +54,34 @@ class HubState:
         }
     )
 
+    def lock(self) -> asyncio.Lock:
+        if self._state_lock is None:
+            self._state_lock = asyncio.Lock()
+        return self._state_lock
+
     def start(self) -> None:
         self.producer_task = asyncio.create_task(self._icecast_producer())
 
     async def stop(self) -> None:
         for task in (self.producer_task, self.encoder_reader_task):
-            if task:
+            if task and not task.done():
                 task.cancel()
+                try:
+                    await task
+                except asyncio.CancelledError:
+                    pass
         for proc in (self.active_decoder, self.encoder_proc):
             if proc and proc.returncode is None:
                 try:
                     proc.kill()
                 except ProcessLookupError:
                     pass
+                try:
+                    await proc.wait()
+                except Exception as exc:
+                    logger.debug("Subprocess wait error during shutdown: %s", exc)
+        self.active_decoder = None
+        self.encoder_proc = None
 
     def event(self) -> asyncio.Event:
         if self._stream_event is None:
@@ -122,6 +139,13 @@ class HubState:
         if len(hist) > 100:
             self.data["history"] = hist[-100:]
 
+    def _maybe_scrobble(self, trk: dict[str, Any] | None, token: str) -> None:
+        """Fire-and-forget scrobble once per track play instance."""
+        if not trk or not trk.get("ratingKey") or not token or self._scrobbled_token == token:
+            return
+        self._scrobbled_token = token
+        asyncio.create_task(self.provider.scrobble(str(trk["ratingKey"])))
+
     def current_track(self) -> dict[str, Any] | None:
         return self.data.get("override_track") or self.data.get("current_track")
 
@@ -158,7 +182,8 @@ class HubState:
         for ws in list(self.ws_clients):
             try:
                 await ws.send_text(payload)
-            except Exception:
+            except Exception as exc:
+                logger.debug("Dropping dead WebSocket client: %s", exc)
                 dead.append(ws)
         for ws in dead:
             self.ws_clients.discard(ws)
@@ -173,13 +198,18 @@ class HubState:
         for ws in list(self.ws_clients):
             try:
                 await ws.send_text(payload)
-            except Exception:
+            except Exception as exc:
+                logger.debug("Dropping dead WebSocket client: %s", exc)
                 dead.append(ws)
         for ws in dead:
             self.ws_clients.discard(ws)
             self.ws_players.discard(ws)
 
     async def set_queue(self, tracks: list[dict[str, Any]], start_index: int = 0, status: str = "", bump: bool = True) -> None:
+        async with self.lock():
+            await self._set_queue_locked(tracks, start_index=start_index, status=status, bump=bump)
+
+    async def _set_queue_locked(self, tracks: list[dict[str, Any]], start_index: int = 0, status: str = "", bump: bool = True) -> None:
         prev = self.current_track()
         if prev and not self.data.get("override_track"):
             self.record_history(prev)
@@ -200,109 +230,132 @@ class HubState:
             self.bump_stream()
         await self.broadcast()
 
-    async def _start_auto_radio(self, bump: bool) -> bool:
+    async def set_override_track(self, trk: dict[str, Any], playing: bool = True) -> None:
+        async with self.lock():
+            self.data["override_track"] = trk
+            self.data["playing"] = playing
+            self._reset_clock(0, playing=playing)
+            self.data["status_text"] = ("Playing " if playing else "Paused ") + str(trk.get("title", "Track"))
+            self.bump_stream()
+            await self.broadcast()
+
+    async def sync_history(self, items: list[dict[str, Any]]) -> None:
+        safe_keys = ("ratingKey", "kind", "title", "artist", "album", "subtitle", "duration_ms", "thumb")
+        sanitized = [
+            {k: item.get(k, "") for k in safe_keys}
+            for item in items[-100:]
+            if isinstance(item, dict) and str(item.get("ratingKey", "")).isdigit()
+        ]
+        async with self.lock():
+            self.data["history"] = sanitized
+            await self.broadcast()
+
+    async def _start_auto_radio_locked(self, bump: bool) -> bool:
         seeds = [t["ratingKey"] for t in self.data["history"][-10:] if t.get("ratingKey")]
         cur = self.current_track()
         if cur and cur.get("ratingKey") and (not seeds or seeds[-1] != cur["ratingKey"]):
             seeds = (seeds + [cur["ratingKey"]])[-10:]
         tracks = await self.provider.build_seed_radio(seeds, count=25)
         if tracks:
-            await self.set_queue(tracks, 0, "Auto Radio · Based on recent tracks", bump=bump)
+            await self._set_queue_locked(tracks, 0, "Auto Radio · Based on recent tracks", bump=bump)
             return True
         return False
 
     async def apply_control(self, action: str, index: int = 0, position_ms: int = 0) -> None:
-        q = self.data["queue"]
-        if action == "play":
-            if not self.data["playing"]:
-                self._reset_clock(self.data.get("track_offset_ms", 0), playing=True)
-            self.data["playing"] = True
-        elif action == "pause":
-            if self.data["playing"]:
-                self._reset_clock(self.current_position_ms(), playing=False)
-            self.data["playing"] = False
-        elif action == "seek":
+        async with self.lock():
+            q = self.data["queue"]
+            if action == "play":
+                if not self.data["playing"]:
+                    self._reset_clock(self.data.get("track_offset_ms", 0), playing=True)
+                self.data["playing"] = True
+            elif action == "pause":
+                if self.data["playing"]:
+                    self._reset_clock(self.current_position_ms(), playing=False)
+                self.data["playing"] = False
+            elif action == "seek":
+                cur = self.current_track()
+                dur = int((cur or {}).get("duration_ms", 0) or 0)
+                pos = max(0, min(int(position_ms), dur)) if dur > 0 else max(0, int(position_ms))
+                self._reset_clock(pos, playing=bool(self.data["playing"]))
+            elif action == "next":
+                if self.data.get("override_track"):
+                    self.data["override_track"] = None
+                    if not self.data.get("current_track"):
+                        if q:
+                            self.data["current_track"] = q.pop(0)
+                        elif await self._start_auto_radio_locked(bump=True):
+                            return
+                    self.data["playing"] = True
+                    self._reset_clock(0, playing=True)
+                else:
+                    self.record_history(self.data.get("current_track"))
+                    if q:
+                        self.data["current_track"] = q.pop(0)
+                        self.data["playing"] = True
+                        self._reset_clock(0, playing=True)
+                    elif await self._start_auto_radio_locked(bump=True):
+                        return
+                    else:
+                        self.data["playing"] = False
+                        self._reset_clock(0, playing=False)
+            elif action == "prev":
+                self.data["override_track"] = None
+                hist = self.data["history"]
+                if hist:
+                    if self.data.get("current_track"):
+                        q.insert(0, self.data["current_track"])
+                    self.data["current_track"] = hist.pop()
+                    self.data["playing"] = True
+                    self._reset_clock(0, playing=True)
+            elif action in ("queue_pick", "track_index") and q and 0 <= index < len(q):
+                if not self.data.get("override_track"):
+                    self.record_history(self.data.get("current_track"))
+                self.data["override_track"] = None
+                self.data["current_track"] = q[index]
+                self.data["queue"] = q[index + 1 :]
+                self.data["playing"] = True
+                self._reset_clock(0, playing=True)
+            self.bump_stream()
             cur = self.current_track()
-            dur = int((cur or {}).get("duration_ms", 0) or 0)
-            pos = max(0, min(int(position_ms), dur)) if dur > 0 else max(0, int(position_ms))
-            self._reset_clock(pos, playing=bool(self.data["playing"]))
-        elif action == "next":
+            if cur:
+                self.data["status_text"] = ("Playing " if self.data["playing"] else "Paused ") + cur["title"]
+            await self.broadcast()
+
+    async def advance_after_track_end(self) -> None:
+        """Called by the live Opus stream when the current track finishes naturally (even when browser is minimized)."""
+        async with self.lock():
+            q = self.data["queue"]
             if self.data.get("override_track"):
                 self.data["override_track"] = None
                 if not self.data.get("current_track"):
                     if q:
                         self.data["current_track"] = q.pop(0)
-                    elif await self._start_auto_radio(bump=True):
+                    else:
+                        if not await self._start_auto_radio_locked(bump=False):
+                            self.data["playing"] = False
+                            self._reset_clock(0, playing=False)
+                            await self.broadcast()
                         return
-                self.data["playing"] = True
-                self._reset_clock(0, playing=True)
             else:
                 self.record_history(self.data.get("current_track"))
                 if q:
                     self.data["current_track"] = q.pop(0)
-                    self.data["playing"] = True
-                    self._reset_clock(0, playing=True)
-                elif await self._start_auto_radio(bump=True):
-                    return
                 else:
-                    self.data["playing"] = False
-                    self._reset_clock(0, playing=False)
-        elif action == "prev":
-            self.data["override_track"] = None
-            hist = self.data["history"]
-            if hist:
-                if self.data.get("current_track"):
-                    q.insert(0, self.data["current_track"])
-                self.data["current_track"] = hist.pop()
-                self.data["playing"] = True
-                self._reset_clock(0, playing=True)
-        elif action in ("queue_pick", "track_index") and q and 0 <= index < len(q):
-            if not self.data.get("override_track"):
-                self.record_history(self.data.get("current_track"))
-            self.data["override_track"] = None
-            self.data["current_track"] = q[index]
-            self.data["queue"] = q[index + 1 :]
-            self.data["playing"] = True
-            self._reset_clock(0, playing=True)
-        self.bump_stream()
-        cur = self.current_track()
-        if cur:
-            self.data["status_text"] = ("Playing " if self.data["playing"] else "Paused ") + cur["title"]
-        await self.broadcast()
-
-    async def advance_after_track_end(self) -> None:
-        """Called by the live Opus stream when the current track finishes naturally (even when browser is minimized)."""
-        q = self.data["queue"]
-        if self.data.get("override_track"):
-            self.data["override_track"] = None
-            if not self.data.get("current_track"):
-                if q:
-                    self.data["current_track"] = q.pop(0)
-                else:
-                    if not await self._start_auto_radio(bump=False):
+                    if not await self._start_auto_radio_locked(bump=False):
                         self.data["playing"] = False
                         self._reset_clock(0, playing=False)
                         await self.broadcast()
                     return
-        else:
-            self.record_history(self.data.get("current_track"))
-            if q:
-                self.data["current_track"] = q.pop(0)
-            else:
-                if not await self._start_auto_radio(bump=False):
-                    self.data["playing"] = False
-                    self._reset_clock(0, playing=False)
-                    await self.broadcast()
-                return
-        self._reset_clock(0, playing=True)
-        cur = self.current_track()
-        if cur:
-            self.data["status_text"] = f"Playing {cur['title']}"
-        await self.broadcast()
+            self._reset_clock(0, playing=True)
+            cur = self.current_track()
+            if cur:
+                self.data["status_text"] = f"Playing {cur['title']}"
+            await self.broadcast()
 
     async def _read_ogg_pages(self, enc: asyncio.subprocess.Process) -> None:
         """Split persistent Opus encoder stdout into Ogg pages; ignore any bytes if this encoder was superseded."""
-        assert enc.stdout is not None
+        if enc.stdout is None:
+            return
         buf = b""
         header_pages: list[bytes] = []
         while self.encoder_proc is enc:
@@ -369,7 +422,8 @@ class HubState:
                     continue
 
                 enc = await self._ensure_opus_encoder()
-                assert enc.stdin is not None
+                if enc.stdin is None:
+                    raise RuntimeError("Opus encoder stdin unavailable")
                 trk = self.current_track()
                 if not self.data["playing"] or not trk:
                     enc.stdin.write(PCM_SILENCE_CHUNK)
@@ -413,8 +467,12 @@ class HubState:
                 burst_ms = 0 if self._encoder_primed else 1800
                 pace_t0 = 0.0
                 last_hb = 0.0
+                play_token = f"{gen_before}:{trk.get('ratingKey', '')}"
+                dur_ms = int(trk.get("duration_ms", 0) or 0)
+                scrobble_at_ms = min(90000, dur_ms // 2) if dur_ms > 0 else 60000
                 try:
-                    assert dec.stdout is not None
+                    if dec.stdout is None:
+                        raise RuntimeError("Audio decoder stdout unavailable")
                     while self.stream_subs:
                         pcm = await dec.stdout.read(19200)  # 100ms of 48kHz stereo s16le
                         if not pcm:
@@ -442,6 +500,8 @@ class HubState:
                             heard_ms = start_offset_ms + max(0, int(audio_ms - burst_ms))
                             self._reset_clock(heard_ms, playing=True)
                             await self.broadcast_heartbeat(heard_ms)
+                            if (audio_ms - burst_ms) >= scrobble_at_ms:
+                                self._maybe_scrobble(trk, play_token)
                         if self.data["stream_gen"] != hub_gen or not self.data["playing"]:
                             interrupted = True
                             break
@@ -458,6 +518,7 @@ class HubState:
                         self.active_decoder = None
 
                 if not interrupted and self.stream_subs and self.data["stream_gen"] == gen_before and self.data["playing"]:
+                    self._maybe_scrobble(trk, play_token)
                     await self.advance_after_track_end()
             except asyncio.CancelledError:
                 break

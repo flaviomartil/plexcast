@@ -117,7 +117,9 @@ plexcast/
 static/
   player.html, remote.html  # Zero-build HTML shells
   css/{player,remote}.css   # Dark/light styles
-  js/{player,visualizers,remote}.js
+  js/
+    player.js, remote.js    # Player & remote controllers
+    visualizers/            # Shared engine.js + 11 standalone visualizer plugins
 ```
 
 ## License

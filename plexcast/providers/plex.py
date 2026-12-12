@@ -4,13 +4,15 @@ from __future__ import annotations
 
 import asyncio
 from collections import OrderedDict
+from collections.abc import AsyncIterator
+import posixpath
 import random
 from typing import Any
 
 import httpx
 from fastapi import HTTPException
 
-from plexcast.config import Settings
+from plexcast.config import BROWSER_SAFE_CONTAINERS, Settings, logger
 from plexcast.insights import generate_vh1_bubbles
 
 
@@ -34,9 +36,14 @@ class PlexClient:
         if self.http:
             await self.http.aclose()
 
+    def _require_http(self) -> httpx.AsyncClient:
+        if self.http is None:
+            raise RuntimeError("PlexClient has not been started")
+        return self.http
+
     async def get_json(self, path: str, params: dict[str, Any] | None = None) -> dict[str, Any]:
-        assert self.http is not None
-        resp = await self.http.get(f"{self.cfg.plex_url}{path}", headers=self.headers, params=params)
+        http = self._require_http()
+        resp = await http.get(f"{self.cfg.plex_url}{path}", headers=self.headers, params=params)
         resp.raise_for_status()
         return resp.json().get("MediaContainer", {})
 
@@ -145,12 +152,12 @@ class PlexClient:
         raise HTTPException(status_code=400, detail="Unknown tab")
 
     async def expand_tracks(self, rk: str, kind: str) -> list[dict[str, Any]]:
-        assert self.http is not None
+        http = self._require_http()
         sec, tok = self.cfg.plex_section, self.cfg.player_token
         if kind == "station":
             ident = await self.machine_id()
             path = rk if rk.startswith("/") else f"/library/sections/{sec}/stations/{rk}"
-            resp = await self.http.post(
+            resp = await http.post(
                 f"{self.cfg.plex_url}/playQueues",
                 headers={**self.headers, "X-Plex-Client-Identifier": "plexcast"},
                 params={
@@ -189,7 +196,8 @@ class PlexClient:
             try:
                 mc = await self.get_json(f"/library/sections/{sec}/search", {"type": ptype, "query": query})
                 return [self.card_item(m, kind) for m in mc.get("Metadata", [])[:limit]]
-            except Exception:
+            except Exception as exc:
+                logger.warning("Plex search failed (%s, q=%r): %s", kind, query, exc)
                 return []
 
         async def search_playlists() -> list[dict[str, Any]]:
@@ -200,7 +208,8 @@ class PlexClient:
                     for m in mc.get("Metadata", [])
                     if q_low in str(m.get("title", "")).lower()
                 ][:10]
-            except Exception:
+            except Exception as exc:
+                logger.warning("Plex playlist search failed (q=%r): %s", query, exc)
                 return []
 
         artists, albums, playlists, tracks = await asyncio.gather(
@@ -227,13 +236,95 @@ class PlexClient:
         url = f"{self.cfg.plex_url}{part_key}" if part_key else ""
         return url, {"X-Plex-Token": self.cfg.plex_token}
 
+    @staticmethod
+    def validate_art_path(path: str) -> str:
+        if not path or any(c in path for c in ("?", "#", "\\", "\r", "\n", "\x00")):
+            raise HTTPException(status_code=400, detail="Invalid artwork path")
+        norm = posixpath.normpath(path)
+        if not norm.startswith("/library/") or ".." in norm.split("/"):
+            raise HTTPException(status_code=400, detail="Invalid artwork path")
+        return norm
+
+    async def fetch_art(self, path: str) -> tuple[bytes, str]:
+        safe_path = self.validate_art_path(path)
+        if self.http is None:
+            raise HTTPException(status_code=503, detail="Provider not started")
+        resp = await self.http.get(
+            f"{self.cfg.plex_url}{safe_path}",
+            headers={"X-Plex-Token": self.cfg.plex_token},
+            params={"width": 400, "height": 400, "minSize": 1},
+        )
+        if resp.status_code != 200:
+            raise HTTPException(status_code=resp.status_code, detail="Artwork fetch failed")
+        return resp.content, resp.headers.get("content-type", "image/jpeg")
+
+    async def open_direct_stream(
+        self, rating_key: str, range_header: str | None = None
+    ) -> tuple[int, str, dict[str, str], AsyncIterator[bytes]]:
+        if self.http is None:
+            raise HTTPException(status_code=503, detail="Provider not started")
+        if not rating_key.isdigit():
+            raise HTTPException(status_code=400, detail="Invalid ratingKey")
+        metas = (await self.get_json(f"/library/metadata/{rating_key}")).get("Metadata", [])
+        if not metas:
+            raise HTTPException(status_code=404, detail="Track not found")
+        media = (metas[0].get("Media") or [{}])[0]
+        part_key = ((media.get("Part") or [{}])[0]).get("key", "")
+        container = str(media.get("container", "")).lower()
+
+        if container in BROWSER_SAFE_CONTAINERS and part_key:
+            url, params = f"{self.cfg.plex_url}{part_key}", None
+        else:
+            url = f"{self.cfg.plex_url}/music/:/transcode/universal/start.mp3"
+            params = {
+                "path": f"/library/metadata/{rating_key}",
+                "mediaIndex": "0",
+                "partIndex": "0",
+                "protocol": "http",
+                "audioCodec": "mp3",
+                "maxAudioBitrate": "320",
+            }
+
+        hdrs = {"X-Plex-Token": self.cfg.plex_token}
+        if range_header:
+            hdrs["Range"] = range_header
+        up = await self.http.send(self.http.build_request("GET", url, headers=hdrs, params=params), stream=True)
+        fwd = {h: up.headers[h] for h in ("content-length", "content-range", "accept-ranges") if h in up.headers}
+
+        async def chunks() -> AsyncIterator[bytes]:
+            try:
+                async for chunk in up.aiter_bytes(chunk_size=65536):
+                    yield chunk
+            finally:
+                await up.aclose()
+
+        return up.status_code, up.headers.get("content-type", "audio/mpeg"), fwd, chunks()
+
+    async def scrobble(self, rating_key: str) -> None:
+        """Record a completed/qualified play back to Plex (updates play count & Recently Played)."""
+        if not self.http or not rating_key or not str(rating_key).isdigit():
+            return
+        try:
+            resp = await self.http.get(
+                f"{self.cfg.plex_url}/:/scrobble",
+                headers={**self.headers, "X-Plex-Client-Identifier": "plexcast"},
+                params={"key": str(rating_key), "identifier": "com.plexapp.plugins.library"},
+                timeout=8.0,
+            )
+            if resp.status_code == 200:
+                logger.info("Scrobbled track %s to Plex", rating_key)
+            else:
+                logger.warning("Plex scrobble failed for %s: HTTP %s", rating_key, resp.status_code)
+        except Exception as exc:
+            logger.warning("Plex scrobble error for %s: %s", rating_key, exc)
+
     async def track_insights(self, rating_key: str) -> dict[str, Any]:
         """Gather Plex rich metadata, internet artwork fallback, and 3-9 VH1 trivia bubbles."""
         if rating_key in self.insights_cache:
             self.insights_cache.move_to_end(rating_key)
             return self.insights_cache[rating_key]
 
-        assert self.http is not None
+        http = self._require_http()
 
         async def fetch_meta(rk: str) -> dict[str, Any]:
             if not rk:
@@ -241,7 +332,8 @@ class PlexClient:
             try:
                 ms = (await self.get_json(f"/library/metadata/{rk}")).get("Metadata", [])
                 return ms[0] if ms else {}
-            except Exception:
+            except Exception as exc:
+                logger.debug("Plex metadata lookup failed for %s: %s", rk, exc)
                 return {}
 
         tm = await fetch_meta(rating_key)
@@ -273,7 +365,7 @@ class PlexClient:
         art_url = f"/car/art?path={thumb_path}" if thumb_path else ""
         if not art_url and (artist or title):
             try:
-                r = await self.http.get(
+                r = await http.get(
                     "https://itunes.apple.com/search",
                     params={"term": f"{artist} {title}".strip(), "entity": "song", "limit": 1},
                     timeout=5.0,
@@ -282,8 +374,8 @@ class PlexClient:
                     res = r.json().get("results") or []
                     if res and res[0].get("artworkUrl100"):
                         art_url = res[0]["artworkUrl100"].replace("100x100bb", "600x600bb")
-            except Exception:
-                pass
+            except Exception as exc:
+                logger.debug("iTunes artwork fallback failed for %s - %s: %s", artist, title, exc)
 
         album_summary = (am.get("summary") or "").strip()
         artist_summary = (arm.get("summary") or "").strip()
@@ -298,15 +390,15 @@ class PlexClient:
         if len(album_summary) + len(artist_summary) < 160 and artist:
             try:
                 slug = artist.replace(" ", "_")
-                wr = await self.http.get(
+                wr = await http.get(
                     f"https://en.wikipedia.org/api/rest_v1/page/summary/{slug}",
                     headers={"User-Agent": "PlexCast/1.0"},
                     timeout=4.0,
                 )
                 if wr.status_code == 200:
                     wiki_extract = (wr.json().get("extract") or "")[:900]
-            except Exception:
-                pass
+            except Exception as exc:
+                logger.debug("Wikipedia summary lookup failed for %s: %s", artist, exc)
 
         bubbles = await generate_vh1_bubbles(
             self.http,
@@ -354,7 +446,8 @@ class PlexClient:
             try:
                 ms = (await self.get_json(f"/library/metadata/{rk}")).get("Metadata", [])
                 return ms[0] if ms else None
-            except Exception:
+            except Exception as exc:
+                logger.debug("Seed radio metadata lookup failed for %s: %s", rk, exc)
                 return None
 
         t_metas = [m for m in await asyncio.gather(*(fetch_one(k) for k in clean)) if m]
@@ -373,16 +466,16 @@ class PlexClient:
                     rk = str(m.get("ratingKey", ""))
                     if rk and rk not in seed_set and rk not in candidates:
                         candidates[rk] = self.track_item(m, tok)
-            except Exception:
-                pass
+            except Exception as exc:
+                logger.debug("Seed radio collect failed (%s): %s", path, exc)
 
         async def collect_similar(name: str) -> None:
             try:
                 ms = (await self.get_json(f"/library/sections/{sec}/search", {"type": 8, "query": name})).get("Metadata", [])
                 if ms and ms[0].get("ratingKey"):
                     await collect(f"/library/metadata/{ms[0]['ratingKey']}/allLeaves", limit=6)
-            except Exception:
-                pass
+            except Exception as exc:
+                logger.debug("Seed radio similar-artist lookup failed (%s): %s", name, exc)
 
         tasks = (
             [
@@ -405,8 +498,8 @@ class PlexClient:
                 for t in await self.expand_tracks(f"/library/sections/{sec}/stations/1", "station"):
                     if t["ratingKey"] not in seed_set and t["ratingKey"] not in candidates:
                         pool.append(t)
-            except Exception:
-                pass
+            except Exception as exc:
+                logger.warning("Seed radio station fallback failed: %s", exc)
 
         random.shuffle(pool)
         ordered, deferred = [], []

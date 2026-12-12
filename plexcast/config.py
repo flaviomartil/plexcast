@@ -29,6 +29,9 @@ class Settings:
     lan_prefixes: tuple[str, ...] = tuple(
         p.strip() for p in os.environ.get("LAN_PREFIXES", "127.,192.168.,10.").split(",") if p.strip()
     )
+    trusted_proxies: tuple[str, ...] = tuple(
+        p.strip() for p in os.environ.get("TRUSTED_PROXIES", "127.0.0.1,::1").split(",") if p.strip()
+    )
     pair_ttl_s: float = float(os.environ.get("PAIR_TTL_S", "120"))
     session_ttl_s: float = float(os.environ.get("SESSION_TTL_S", "86400"))
     stream_bitrate: str = os.environ.get("STREAM_BITRATE", "112k")

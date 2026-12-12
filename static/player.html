@@ -11,7 +11,7 @@
 <link rel="stylesheet" href="/car/static/css/player.css">
 </head>
 <body>
-
+{{INLINE_ICONS}}
 <div id="lockScreen" class="lock-screen">
   <h2>Unlock PlexCast</h2>
   <p style="color:var(--sub);max-width:440px">Open <strong>PlexCast</strong> on your iPhone and tap <strong>Open QR Scanner</strong> (or scan with your iPhone Camera) to unlock with Face ID.</p>
@@ -125,7 +125,8 @@
 
 <audio id="audio" preload="none" crossorigin="anonymous"></audio>
 
-<script src="/car/static/js/player.js"></script>
-<script src="/car/static/js/visualizers.js"></script>
+<script defer src="/car/static/js/dom.js"></script>
+<script defer src="/car/static/js/player.js"></script>
+<script defer src="/car/visualizers.bundle.js"></script>
 </body>
 </html>

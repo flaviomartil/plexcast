@@ -13,7 +13,7 @@ from urllib.parse import parse_qs, urlparse
 from fastapi import HTTPException, Request
 from webauthn import verify_authentication_response
 
-from plexcast.config import Settings
+from plexcast.config import Settings, logger
 
 
 class AuthManager:
@@ -23,14 +23,24 @@ class AuthManager:
         self.cfg = settings
         self.pair_challenges: dict[str, dict[str, Any]] = {}
         self.active_sessions: dict[str, float] = {}
-        self.webauthn_challenges: dict[str, bytes] = {}
+        self.webauthn_challenges: dict[str, tuple[bytes, float]] = {}
 
     def is_lan_ip(self, ip: str) -> bool:
-        return not ip or ip.startswith(self.cfg.lan_prefixes)
+        return bool(ip) and ip.startswith(self.cfg.lan_prefixes)
 
     def client_ip(self, headers: Any, client_host: str = "") -> str:
-        xff = headers.get("x-forwarded-for", "")
-        return xff.split(",")[0].strip() if xff else client_host
+        # Only honor X-Forwarded-For when the direct TCP peer is a trusted reverse proxy,
+        # walking right-to-left to the first non-proxy hop so clients cannot spoof 127.0.0.1.
+        if client_host in self.cfg.trusted_proxies:
+            xff = headers.get("x-forwarded-for", "")
+            if xff:
+                hops = [h.strip() for h in xff.split(",") if h.strip()]
+                for hop in reversed(hops):
+                    if hop not in self.cfg.trusted_proxies:
+                        return hop
+                if hops:
+                    return hops[-1]
+        return client_host
 
     def is_lan(self, request: Request) -> bool:
         ip = self.client_ip(request.headers, request.client.host if request.client else "")
@@ -61,7 +71,8 @@ class AuthManager:
         if self.cfg.passkeys_file.exists():
             try:
                 return json.loads(self.cfg.passkeys_file.read_text(encoding="utf-8"))
-            except Exception:
+            except Exception as exc:
+                logger.warning("Failed to load passkeys from %s: %s", self.cfg.passkeys_file, exc)
                 return []
         return []
 
@@ -83,11 +94,32 @@ class AuthManager:
         }
         return pid, int(self.cfg.pair_ttl_s)
 
-    def verify_assertion(self, assertion: str) -> bool:
+    def store_webauthn_challenge(self, kind: str, challenge: bytes, ttl_s: float = 60.0) -> str:
+        now = time.time()
+        for k in [k for k, (_, exp) in self.webauthn_challenges.items() if exp < now]:
+            self.webauthn_challenges.pop(k, None)
+        cid = f"{kind}:{secrets.token_urlsafe(12)}"
+        self.webauthn_challenges[cid] = (challenge, now + ttl_s)
+        return cid
+
+    def pop_webauthn_challenge(self, kind: str, challenge_id: str = "") -> bytes | None:
+        now = time.time()
+        for k in [k for k, (_, exp) in self.webauthn_challenges.items() if exp < now]:
+            self.webauthn_challenges.pop(k, None)
+        if challenge_id and challenge_id.startswith(f"{kind}:"):
+            entry = self.webauthn_challenges.pop(challenge_id, None)
+            return entry[0] if entry else None
+        # Fallback to most recent unexpired challenge of this kind
+        matching = [k for k in self.webauthn_challenges if k.startswith(f"{kind}:")]
+        if not matching:
+            return None
+        return self.webauthn_challenges.pop(matching[-1])[0]
+
+    def verify_assertion(self, assertion: str, challenge_id: str = "") -> bool:
         creds = self.load_passkeys()
         if not creds:
             return False
-        challenge = self.webauthn_challenges.pop("auth", None)
+        challenge = self.pop_webauthn_challenge("auth", challenge_id)
         if not assertion or not challenge:
             raise HTTPException(status_code=401, detail="Face ID Passkey assertion required")
         ass_obj = json.loads(assertion)
