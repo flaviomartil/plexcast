@@ -10,10 +10,10 @@ Self-hosted **Plex music player for in-car browsers (Tesla MCU2+)** + **mobile r
 
 - **Continuous Icecast-style Ogg/Opus stream (`/car/stream/live.ogg`)** — single server-side `ffmpeg` pipeline; keeps playing & auto-advancing even when the Tesla browser is minimized
 - **Native car integration** — `navigator.mediaSession.metadata` for steering-wheel controls & Tesla media display
-- **Playing Now + Insightful Nuggets** — centered artwork, source bitrate pill, album bio, and VH1-style trivia bubbles (optional local Ollama, 5% pun chance)
-- **Queue, 100-track History & Auto-Radio** — big tappable rows + automatic 25-track radio seeded from your last 10 songs
+- **Playing Now + Insightful Nuggets** — centered artwork, source bitrate pill, album bio, and VH1-style trivia bubbles via pluggable LLM providers (`gemini`, `openrouter`, `claude`, `ollama`, or fallback chains; 5% pun chance)
+- **Queue-First Playback, 100-track History & Auto-Radio** — remote taps append to the backend-mastered queue (auto-starting only when idle), with a muted Play Now override per song and History always overriding immediately; automatic 25-track radio seeded from your last 10 songs
 - **11-mode Canvas 2D Visualizer Drawer** — 30 FPS, precomputed LUTs tuned for Intel Atom (`WINAMP` with 4 tap-to-swap styles, `SCOPE`, `VU`, `MIRROR`, `RADIAL`, `WARP`, `XY`, `TERRAIN`, `RADAR`, `RIPPLES`, `OUTRUN`)
-- **Mobile & Embedded Remote (`/car/remote`)** — Spotify/Plexamp shelves, grouped search (Artists / Albums / Playlists / Songs), live on-device `jsQR` scanner
+- **Mobile & Embedded Remote (`/car/remote`)** — Spotify/Plexamp shelves (live `lastViewedAt:desc` Recently Played artists), grouped search (Artists / Albums / Playlists / Songs), `Queue All` / `Queue All Shuffled`, live on-device `jsQR` scanner
 - **QR + WebAuthn Passkey Auth** — single-use rotating QR (`PAIR_TTL_S=120`), Face ID / Touch ID unlock over LAN/VPN (`LAN_PREFIXES`), `HttpOnly` session cookie, zero Plex token exposure
 
 | Playing Now + Nuggets | 11-Mode Visualizer Drawer |
@@ -66,16 +66,24 @@ RP_ID=music.example.com
 RP_ORIGIN=https://music.example.com
 LAN_PREFIXES=127.,192.168.1.,10.8.0.
 STREAM_BITRATE=112k
+# Optional: pluggable insights provider (auto | gemini | openrouter | claude | ollama | none)
+# Comma-separated fallback chains also work:
+INSIGHTS_PROVIDER=gemini,ollama
+GEMINI_API_KEY=your-gemini-key
+GEMINI_MODEL=gemini-3.5-flash-lite
 OLLAMA_URL=http://127.0.0.1:11434
 OLLAMA_MODEL=qwen2.5:3b
 ```
 
 ### WAN, Reverse Proxy & VPN
 
-- **HTTPS with RSA 2048 cert** — older Tesla Chromium rejects Let's Encrypt's 4-cert ECDSA chain (`key_type rsa2048` in Caddy fixes *"Connection is not secure"*):
+- **HTTPS with RSA 2048 cert + unbuffered stream** — older Tesla Chromium rejects Let's Encrypt's 4-cert ECDSA chain (`key_type rsa2048` in Caddy fixes *"Connection is not secure"*), and `flush_interval -1` keeps live Ogg/Opus streaming smooth:
   ```caddyfile
   music.example.com {
       tls { key_type rsa2048 }
+      handle /car/stream/* {
+          reverse_proxy 127.0.0.1:8090 { flush_interval -1 }
+      }
       handle /car/* { reverse_proxy 127.0.0.1:8090 }
   }
   ```
@@ -96,8 +104,8 @@ OLLAMA_MODEL=qwen2.5:3b
 ## Prerequisites & Other Backends
 
 - **Required:** Plex Media Server (Music library), `ffmpeg` (`libopus`), HTTPS domain (RSA 2048), LAN/VPN for pairing
-- **Optional:** Local Ollama (`qwen2.5:3b`) for Insightful Nuggets
-- **Want Jellyfin, Navidrome, or Subsonic?** Library calls live behind `MusicProvider` in [`plexcast/providers/base.py`](plexcast/providers/base.py) — PRs & requests welcome!
+- **Optional:** Insights provider (`GEMINI_API_KEY`, `OPEN_ROUTER_KEY`, `ANTHROPIC_API_KEY`, or local `Ollama` `qwen2.5:3b`) for Insightful Nuggets
+- **Want Jellyfin, Navidrome, or Subsonic?** Library calls live behind `MusicProvider` (provider-agnostic `track_id`) in [`plexcast/providers/base.py`](plexcast/providers/base.py) — PRs & requests welcome!
 
 ---
 
@@ -108,18 +116,24 @@ app.py                      # Uvicorn shim (`uvicorn app:app`)
 plexcast/
   config.py                 # Env Settings & constants
   auth.py                   # LAN/VPN checks, QR pairing, WebAuthn Passkeys
-  insights.py               # Optional Ollama trivia nuggets
+  insights/
+    registry.py             # Auto-discovery, fallback chains & shared prompt
+    {gemini,openrouter,claude,ollama}.py
   streamer.py               # HubState, WS hub & ffmpeg Ogg/Opus pipeline
-  routes.py                 # FastAPI HTTP/WS routes + /car/static mount
+  routes.py                 # FastAPI HTTP/WS routes, asset hashing & visualizer bundle
   providers/
-    base.py                 # MusicProvider protocol
-    plex.py                 # Plex implementation
+    base.py                 # MusicProvider protocol (track_id interface)
+    plex.py                 # Plex implementation (encapsulates ratingKey)
 static/
-  player.html, remote.html  # Zero-build HTML shells
+  player.html, remote.html  # Zero-build HTML shells (inline icons.svg sprite)
+  icons.svg                 # Shared SVG <symbol> sprite
   css/{player,remote}.css   # Dark/light styles
   js/
+    dom.js                  # Shared DOM helpers
     player.js, remote.js    # Player & remote controllers
     visualizers/            # Shared engine.js + 11 standalone visualizer plugins
+tests/
+  test_plexcast.py          # Auth, provider, HubState, Ogg, insights & viz contract tests
 ```
 
 ## License

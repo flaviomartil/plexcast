@@ -481,7 +481,7 @@
         <img id="shot-remote" src="screenshots/remote.png" alt="PlexCast Remote view with shelves, search bar, and tabs">
       </div>
       <div class="shot-caption">
-        <span id="shotCaptionText"><strong>Playing Now:</strong> Centered artwork, source bitrate badge, album bio, and VH1-style Insightful Nuggets (optional local Ollama).</span>
+        <span id="shotCaptionText"><strong>Playing Now:</strong> Centered artwork, source bitrate badge, album bio, and VH1-style Insightful Nuggets (pluggable LLM providers: Gemini, OpenRouter, Claude, or Ollama).</span>
         <span>Captured live at 1280&times;800 · Dark Mode</span>
       </div>
     </div>
@@ -566,7 +566,7 @@ sudo systemctl enable --now plexcast</code></pre>
       </table>
     </div>
     <p style="color:var(--sub);font-size:13.5px;margin-top:-18px;margin-bottom:14px;">
-      Optional knobs in <code>config.example.env</code>: <code>LAN_PREFIXES</code> (trusted LAN/VPN IP prefixes for pairing), <code>STREAM_BITRATE</code> (default <code>112k</code> Opus), and <code>OLLAMA_URL</code> / <code>OLLAMA_MODEL</code> (for Insightful Nuggets).
+      Optional knobs in <code>config.example.env</code>: <code>LAN_PREFIXES</code> (trusted LAN/VPN IP prefixes for pairing), <code>STREAM_BITRATE</code> (default <code>112k</code> Opus), and <code>INSIGHTS_PROVIDER</code> (<code>auto</code>, <code>gemini</code>, <code>openrouter</code>, <code>claude</code>, <code>ollama</code>, <code>none</code>, or a comma-separated fallback chain).
     </p>
     <pre style="margin-bottom:28px;"><code># Example .env
 PLEX_URL=http://192.168.1.100:32400
@@ -576,9 +576,12 @@ PLEX_MUSIC_SECTION=4
 RP_ID=music.example.com
 RP_ORIGIN=https://music.example.com
 
-# Optional: trusted home LAN + WireGuard subnet, Opus bitrate, local Ollama
+# Optional: trusted home LAN + WireGuard subnet, Opus bitrate, insights chain
 LAN_PREFIXES=127.,192.168.1.,10.8.0.
 STREAM_BITRATE=112k
+INSIGHTS_PROVIDER=gemini,ollama
+GEMINI_API_KEY=your-gemini-key
+GEMINI_MODEL=gemini-3.5-flash-lite
 OLLAMA_URL=http://127.0.0.1:11434
 OLLAMA_MODEL=qwen2.5:3b</code></pre>
 
@@ -669,11 +672,11 @@ OLLAMA_MODEL=qwen2.5:3b</code></pre>
         <text x="684" y="104" fill="#94a3b8" font-size="11.5" font-family="Inter, sans-serif">• Music library, stations, search</text>
         <text x="684" y="124" fill="#94a3b8" font-size="11.5" font-family="Inter, sans-serif">• Source FLAC / MP3 / ALAC</text>
 
-        <!-- Ollama -->
+        <!-- Insights Providers -->
         <rect x="668" y="168" width="218" height="90" rx="12" fill="#131a26" stroke="rgba(255,255,255,0.14)" stroke-dasharray="4 3"/>
-        <text x="684" y="194" fill="#f2f5f9" font-size="12" font-weight="800" font-family="Inter, sans-serif">LOCAL OLLAMA (Optional)</text>
-        <text x="684" y="216" fill="#94a3b8" font-size="11.5" font-family="Inter, sans-serif">• Generates VH1-style trivia</text>
-        <text x="684" y="236" fill="#94a3b8" font-size="11.5" font-family="Inter, sans-serif">• 5% chance of a terrible pun</text>
+        <text x="684" y="194" fill="#f2f5f9" font-size="11.5" font-weight="800" font-family="Inter, sans-serif">INSIGHTS PLUGINS (Optional)</text>
+        <text x="684" y="216" fill="#94a3b8" font-size="11.5" font-family="Inter, sans-serif">• Gemini / OpenRouter / Claude / Ollama</text>
+        <text x="684" y="236" fill="#94a3b8" font-size="11.5" font-family="Inter, sans-serif">• Fallback chains + 5% pun chance</text>
 
         <!-- Arrows -->
         <line x1="264" y1="84" x2="348" y2="108" stroke="#00d4ff" stroke-width="2" marker-end="url(#arr)" marker-start="url(#arr)"/>
@@ -821,7 +824,7 @@ OLLAMA_MODEL=qwen2.5:3b</code></pre>
           <li><strong><code>ffmpeg</code> with <code>libopus</code></strong> (already baked into the Docker image).</li>
           <li><strong>HTTPS domain + RSA 2048 cert</strong> (for Tesla TLS compatibility &amp; WebAuthn Passkeys).</li>
           <li><strong>LAN or VPN (e.g. WireGuard)</strong> on your phone for secure Passkey pairing.</li>
-          <li><em>Optional:</em> Local <strong>Ollama</strong> (e.g. <code>qwen2.5:3b</code>) for Insightful Nuggets trivia bubbles.</li>
+          <li><em>Optional:</em> An insights plugin (<strong>Gemini</strong>, <strong>OpenRouter</strong>, <strong>Claude</strong>, or local <strong>Ollama</strong> <code>qwen2.5:3b</code>) for Insightful Nuggets trivia bubbles.</li>
         </ul>
       </div>
       <div class="card">
@@ -853,7 +856,7 @@ OLLAMA_MODEL=qwen2.5:3b</code></pre>
 
 <script>
   const CAPTIONS = {
-    'playing-now': '<strong>Playing Now:</strong> Centered artwork, source bitrate badge, album bio, and VH1-style Insightful Nuggets (optional local Ollama).',
+    'playing-now': '<strong>Playing Now:</strong> Centered artwork, source bitrate badge, album bio, and VH1-style Insightful Nuggets (pluggable LLM providers: Gemini, OpenRouter, Claude, or Ollama).',
     'visualizer': '<strong>Visualizer Drawer:</strong> 11 low-CPU Canvas 2D modes (Winamp with 4 tap-to-swap styles, Outrun, Terrain, Warp, Radar, Ripples, and more).',
     'queue': '<strong>Queue &amp; History:</strong> Big car-friendly tappable rows—tap any upcoming track to jump right to it, or browse 100 tracks of local history.',
     'remote': '<strong>Mobile &amp; Embedded Remote:</strong> Spotify/Plexamp-style shelves, grouped search (Artists, Albums, Playlists, Songs), and live QR Passkey pairing.'
