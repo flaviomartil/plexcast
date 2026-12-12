@@ -289,6 +289,29 @@
   .card p, .card li { color: var(--sub); font-size: 14.5px; }
   .card ul { padding-left: 18px; margin-top: 8px; }
   .card li { margin-bottom: 6px; }
+  .concept-card {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 16px;
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+  }
+  .concept-card img {
+    display: block;
+    width: 100%;
+    aspect-ratio: 16 / 9;
+    object-fit: cover;
+    border-bottom: 1px solid var(--border);
+    background: #05070b;
+  }
+  .concept-body {
+    padding: 20px 22px;
+    flex: 1;
+  }
+  .concept-body p, .concept-body li { color: var(--sub); font-size: 14.5px; }
+  .concept-body ul { padding-left: 18px; margin-top: 10px; }
+  .concept-body li { margin-bottom: 6px; }
   .tag {
     display: inline-block;
     font-size: 11.5px;
@@ -423,6 +446,7 @@
     <div class="nav-links">
       <a href="#getting-started">Getting Started</a>
       <a href="#architecture">Architecture</a>
+      <a href="#radio">Radio</a>
       <a href="#environments">Hardware &amp; Testers</a>
       <a href="#prerequisites">Prerequisites</a>
       <a class="btn-pill" href="https://github.com/sajacy/plexcast" target="_blank" rel="noopener">GitHub Repo &rarr;</a>
@@ -433,9 +457,9 @@
 <header class="hero">
   <div class="wrap">
     <div class="eyebrow"><span class="dot"></span> Self-Hosted In-Car Music · Open Source</div>
-    <h1>Your own <span class="grad">Plex radio station</span> built for an Intel Atom Tesla browser.</h1>
+    <h1>Your own <span class="grad">Plex radio station</span> built for a Tesla browser.</h1>
     <p class="lead">
-      I just wanted to play my home Plex music library in my 2021 Tesla Model Y without fighting Bluetooth or paying for yet another streaming subscription. Along the way it turned into a continuous Icecast-style Ogg/Opus streamer, a Spotify-style phone remote, Face ID QR pairing, VH1-style trivia bubbles, and 11 ridiculously low-CPU visualizers.
+      I just wanted a better way to play my home Plex music library in my Tesla. Along the way, it turned into a Icecast-style Ogg/Opus multicast, a Spotify-style phone remote, with passkey QR pairing, VH1-style trivia bubbles, and fun WinAmp style visualizers.
     </p>
     <div class="cta-row">
       <a class="btn-pill primary" href="#getting-started">Get Started in 5 Min</a>
@@ -682,6 +706,49 @@ OLLAMA_MODEL=qwen2.5:3b</code></pre>
           When your queue runs dry, PlexCast builds a fresh 25-track radio seeded from the genres and similar artists of your last 10 songs. Meanwhile, optional local Ollama drops VH1 Pop-Up Video–style trivia bubbles while the track plays.
         </p>
       </div>
+    </div>
+  </div>
+</section>
+
+<section id="radio">
+  <div class="wrap">
+    <h2>Beyond One Car: Synced Caravans &amp; Private Radio</h2>
+    <p class="section-sub">
+      Because PlexCast broadcasts a single server-side PCM &rarr; Ogg/Opus radio stream to every unlocked client, it already works across multiple vehicles and home screens &mdash; and opens the door to a true personal radio station.
+    </p>
+
+    <div class="grid-2">
+      <article class="concept-card">
+        <img src="screenshots/concept-caravan.jpg" alt="Homelab server streaming synchronized audio waves to two electric SUVs on a highway caravan and a home smart display">
+        <div class="concept-body">
+          <span class="tag green">Listen Together</span>
+          <h3>Multi-Car Caravans &amp; Home Sync</h3>
+          <p>
+            Unlock two cars with your Face ID QR scan (or cast PlexCast to a kitchen <strong>Nest Hub Max</strong>) and every screen tunes into the exact same live broadcast, queue, and Insightful Nuggets.
+          </p>
+          <ul>
+            <li><strong>Road-trip sync:</strong> Skip, pause, or queue a track from either car or phone and everyone hears the same station.</li>
+            <li><strong>Live stream:</strong> If one car drops cellular, it reconnects straight back into the live broadcast without interrupting anyone else.</li>
+            <li><strong>"Guy in the chair" mode:</strong> Someone at home on a Nest Hub Max or browser can tune in alongside your drive &mdash; or act as your live DJ from the couch.</li>
+          </ul>
+        </div>
+      </article>
+
+      <article class="concept-card">
+        <img src="screenshots/concept-microradio.jpg" alt="Plex music track, AI DJ weather and news readout, and phone voice note call-in merging into a single ON AIR radio wave">
+        <div class="concept-body">
+          <span class="tag">Ideas Welcome</span>
+          <h3>Your Own Private Radio Station</h3>
+          <p>
+            Since the Opus encoder only cares about PCM audio, ephemeral interstitial clips can slip cleanly between Plex songs without ever touching your listening history:
+          </p>
+          <ul>
+            <li><strong>AI DJ filler, weather &amp; news:</strong> Pair local Ollama + neural TTS (Kokoro / Piper) + Home Assistant for 10-second song segues, forecasts, and family calendar reminders.</li>
+            <li><strong>Phone "call-in" voice drops:</strong> Let passengers or family on the remote record a quick voice note or upload custom audio bumpers to air right after the current song.</li>
+            <li><strong>Zero stream interruption:</strong> Plays gaplessly inside the same live Ogg/Opus broadcast across every car and home display.</li>
+          </ul>
+        </div>
+      </article>
     </div>
   </div>
 </section>
