@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import inspect
 from pathlib import Path
 import re
 import shutil
@@ -17,6 +18,12 @@ from fastapi import HTTPException
 
 from plexcast.auth import AuthManager
 from plexcast.config import STATIC_DIR, Settings
+from plexcast.insights import (
+    all_registered_providers,
+    generate_vh1_bubbles,
+    resolve_insights_provider,
+    resolve_insights_providers,
+)
 from plexcast.providers.plex import PlexClient
 from plexcast.routes import build_visualizer_bundle, compute_asset_version, render_static_html
 from plexcast.streamer import HubState
@@ -371,6 +378,210 @@ class HubStateTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([h["track_id"] for h in hub.data["history"]], ["1"])
         self.assertEqual([t["track_id"] for t in hub.data["queue"]], ["2"])
         self.assertGreater(hub.data["stream_gen"], gen_before)
+
+
+class InsightsProviderTests(unittest.IsolatedAsyncioTestCase):
+    def test_discovered_plugins_satisfy_contract(self) -> None:
+        specs = all_registered_providers()
+        names = [s.name for s in specs]
+        self.assertGreaterEqual(len(specs), 4)
+        for expected in ("gemini", "openrouter", "claude", "ollama"):
+            self.assertIn(expected, names)
+        for spec in specs:
+            self.assertTrue(callable(getattr(spec.cls, "from_env", None)), f"{spec.name} missing from_env()")
+            self.assertTrue(
+                inspect.iscoroutinefunction(getattr(spec.cls, "generate", None)),
+                f"{spec.name} missing async generate()",
+            )
+
+    def test_provider_resolution_modes_and_chains(self) -> None:
+        self.assertEqual(
+            resolve_insights_provider(Settings(insights_provider="auto"), env={}).name,
+            "ollama",
+        )
+        self.assertEqual(
+            [p.name for p in resolve_insights_providers(
+                Settings(insights_provider="auto"),
+                env={"GEMINI_API_KEY": "g", "OPEN_ROUTER_KEY": "o", "ANTHROPIC_API_KEY": "a"},
+            )],
+            ["gemini", "openrouter", "claude", "ollama"],
+        )
+        self.assertEqual(
+            resolve_insights_provider(
+                Settings(insights_provider="openrouter"),
+                env={"GEMINI_API_KEY": "g", "OPEN_ROUTER_KEY": "o"},
+            ).name,
+            "openrouter",
+        )
+        self.assertEqual(
+            resolve_insights_provider(
+                Settings(insights_provider="anthropic"),
+                env={"ANTHROPIC_API_KEY": "a"},
+            ).name,
+            "claude",
+        )
+        self.assertEqual(
+            [p.name for p in resolve_insights_providers(
+                Settings(insights_provider="claude,open_router,ollama"),
+                env={"OPEN_ROUTER_KEY": "o", "ANTHROPIC_API_KEY": "a"},
+            )],
+            ["claude", "openrouter", "ollama"],
+        )
+        self.assertIsNone(resolve_insights_provider(Settings(insights_provider="gemini"), env={}))
+        self.assertIsNone(resolve_insights_provider(Settings(insights_provider="none"), env={"GEMINI_API_KEY": "g"}))
+
+    async def test_gemini_provider_calls_api_with_header_and_parses_bubbles(self) -> None:
+        calls: list[dict[str, Any]] = []
+
+        class _FakeHTTP:
+            async def post(self, url: str, **kwargs: Any) -> Any:
+                calls.append({"url": url, **kwargs})
+                return SimpleNamespace(
+                    status_code=200,
+                    text="",
+                    json=lambda: {
+                        "candidates": [
+                            {
+                                "content": {
+                                    "parts": [
+                                        {
+                                            "text": '{"bubbles": ["Fact one.", "Fact two.", "Fact three."]}'
+                                        }
+                                    ]
+                                }
+                            }
+                        ]
+                    },
+                )
+
+        bubbles = await generate_vh1_bubbles(
+            _FakeHTTP(),  # type: ignore[arg-type]
+            Settings(insights_provider="gemini"),
+            env={"GEMINI_API_KEY": "secret-key", "GEMINI_MODEL": "gemini-3.5-flash-lite"},
+            title="Track",
+            artist="Artist",
+            album="Album",
+            year=1999,
+            studio="Label",
+            genres=["Rock"],
+            styles=[],
+            fmt="FLAC",
+            context="Bio",
+        )
+        self.assertEqual(bubbles, ["Fact one.", "Fact two.", "Fact three."])
+        self.assertEqual(len(calls), 1)
+        self.assertIn("/models/gemini-3.5-flash-lite:generateContent", calls[0]["url"])
+        self.assertEqual(calls[0]["headers"]["x-goog-api-key"], "secret-key")
+        self.assertEqual(calls[0]["json"]["generationConfig"]["responseMimeType"], "application/json")
+
+    async def test_openrouter_claude_and_fallback_chain(self) -> None:
+        calls: list[dict[str, Any]] = []
+
+        class _FakeHTTP:
+            async def post(self, url: str, **kwargs: Any) -> Any:
+                calls.append({"url": url, **kwargs})
+                if "generativelanguage" in url:
+                    return SimpleNamespace(status_code=429, text="rate limited", json=lambda: {})
+                if "openrouter.ai" in url:
+                    return SimpleNamespace(
+                        status_code=200,
+                        text="",
+                        json=lambda: {
+                            "choices": [{"message": {"content": '{"bubbles": ["O1.", "O2.", "O3."]}'}}]
+                        },
+                    )
+                return SimpleNamespace(
+                    status_code=200,
+                    text="",
+                    json=lambda: {
+                        "content": [{"type": "text", "text": '```json\n{"bubbles": ["C1.", "C2.", "C3."]}\n```'}]
+                    },
+                )
+
+        common = dict(
+            title="Track", artist="Artist", album="Album", year=1999,
+            studio="Label", genres=["Rock"], styles=[], fmt="FLAC", context="Bio",
+        )
+        # Fallback chain: gemini 429s (retries once) -> automatically fails over to openrouter
+        from unittest.mock import AsyncMock, patch
+        with patch("plexcast.insights.gemini.asyncio.sleep", new=AsyncMock()):
+            o_bubbles = await generate_vh1_bubbles(
+                _FakeHTTP(),  # type: ignore[arg-type]
+                Settings(insights_provider="gemini,openrouter"),
+                env={"GEMINI_API_KEY": "g-key", "OPEN_ROUTER_KEY": "sk-or-test"},
+                **common,
+            )
+        c_bubbles = await generate_vh1_bubbles(
+            _FakeHTTP(),  # type: ignore[arg-type]
+            Settings(insights_provider="claude"),
+            env={"ANTHROPIC_API_KEY": "sk-ant"},
+            **common,
+        )
+        self.assertEqual(o_bubbles, ["O1.", "O2.", "O3."])
+        self.assertEqual(len(calls), 4)  # gemini (429 x2), openrouter (200), claude (200)
+        self.assertEqual(calls[2]["headers"]["Authorization"], "Bearer sk-or-test")
+        self.assertEqual(calls[2]["json"]["model"], "openrouter/free")
+        self.assertEqual(c_bubbles, ["C1.", "C2.", "C3."])
+        self.assertEqual(calls[3]["headers"]["x-api-key"], "sk-ant")
+        self.assertEqual(calls[3]["headers"]["anthropic-version"], "2023-06-01")
+
+    async def test_gemini_retries_once_on_503(self) -> None:
+        attempts = 0
+
+        class _FlakyHTTP:
+            async def post(self, _url: str, **_kwargs: Any) -> Any:
+                nonlocal attempts
+                attempts += 1
+                if attempts == 1:
+                    return SimpleNamespace(status_code=503, text="high demand", json=lambda: {})
+                return SimpleNamespace(
+                    status_code=200,
+                    text="",
+                    json=lambda: {
+                        "candidates": [{"content": {"parts": [{"text": '{"bubbles": ["R1.", "R2.", "R3."]}'}]}}]
+                    },
+                )
+
+        from unittest.mock import AsyncMock, patch
+        with patch("plexcast.insights.gemini.asyncio.sleep", new=AsyncMock()):
+            bubbles = await generate_vh1_bubbles(
+                _FlakyHTTP(),  # type: ignore[arg-type]
+                Settings(insights_provider="gemini"),
+                env={"GEMINI_API_KEY": "g-key"},
+                title="Track",
+                artist="Artist",
+                album="Album",
+                year=2020,
+                studio="Label",
+                genres=["Pop"],
+                styles=[],
+                fmt="MP3",
+                context="",
+            )
+        self.assertEqual(attempts, 2)
+        self.assertEqual(bubbles, ["R1.", "R2.", "R3."])
+
+    async def test_insights_none_skips_http_and_uses_grounded_fallback(self) -> None:
+        class _ExplodingHTTP:
+            async def post(self, *_args: Any, **_kwargs: Any) -> Any:
+                raise AssertionError("HTTP should not be called when insights_provider=none")
+
+        bubbles = await generate_vh1_bubbles(
+            _ExplodingHTTP(),  # type: ignore[arg-type]
+            Settings(insights_provider="none"),
+            env={"GEMINI_API_KEY": "g-key"},
+            title="Track",
+            artist="Artist",
+            album="Album",
+            year=2001,
+            studio="Label",
+            genres=["Jazz"],
+            styles=[],
+            fmt="FLAC",
+            context="",
+        )
+        self.assertGreaterEqual(len(bubbles), 3)
+        self.assertTrue(any("Album" in b for b in bubbles))
 
 
 if __name__ == "__main__":

@@ -104,12 +104,12 @@ const makeSongRow = (trk, defaultMode = 'queue') => el('div', {
   }),
 );
 
-const makeShelf = (title, items) => items.length && el('section', {cls: 'shelf'},
+const makeShelf = (title, items) => (items && items.length ? el('section', {cls: 'shelf'},
   el('div', {cls: 'shelf-title', text: title}),
   el('div', {cls: 'carousel'}, items.map(makeCard)),
-);
+) : null);
 
-const makeRadioSection = (title, items, subLabel, gradOffset) => items.length && [
+const makeRadioSection = (title, items, subLabel, gradOffset) => (items && items.length ? [
   el('div', {cls: 'shelf-title', text: title}),
   el('div', {cls: 'radio-grid'}, items.map((item, idx) => el('div', {
     cls: 'radio-tile',
@@ -119,7 +119,7 @@ const makeRadioSection = (title, items, subLabel, gradOffset) => items.length &&
     el('div', {cls: 'rt-title', text: item.title}),
     el('div', {cls: 'rt-sub', html: `${icon('radio', 'ic sm')} ${subLabel}`}),
   ))),
-];
+] : null);
 
 function renderDetailList(cfg) {
   const hero = el('div', {cls: 'detail-hero'},
@@ -371,10 +371,10 @@ async function runSearch(q) {
       makeShelf('Artists', artists),
       makeShelf('Albums', albums),
       makeShelf('Playlists', playlists),
-      tracks.length && el('section', {cls: 'shelf'},
+      tracks.length ? el('section', {cls: 'shelf'},
         el('div', {cls: 'shelf-title', text: 'Songs'}),
         el('div', {cls: 'song-list', style: {padding: '0 16px'}}, tracks.map(t => makeSongRow(t, 'queue'))),
-      ),
+      ) : null,
     );
   } catch (e) {
     if (e.name !== 'AbortError' && seq === searchSeq) mount(contentEl, el('div', {cls: 'empty', text: 'Search failed.'}));

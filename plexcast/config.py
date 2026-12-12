@@ -35,5 +35,4 @@ class Settings:
     pair_ttl_s: float = float(os.environ.get("PAIR_TTL_S", "120"))
     session_ttl_s: float = float(os.environ.get("SESSION_TTL_S", "86400"))
     stream_bitrate: str = os.environ.get("STREAM_BITRATE", "112k")
-    ollama_url: str = os.environ.get("OLLAMA_URL", "http://127.0.0.1:11434").rstrip("/")
-    ollama_model: str = os.environ.get("OLLAMA_MODEL", "qwen2.5:3b")
+    insights_provider: str = os.environ.get("INSIGHTS_PROVIDER", "auto").strip().lower()

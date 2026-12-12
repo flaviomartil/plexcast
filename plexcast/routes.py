@@ -349,7 +349,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @app.get("/car/stream/live.mp3", dependencies=[Depends(auth.require_session)])
     async def live_stream(request: Request) -> StreamingResponse:
         """Continuous live Ogg/Opus radio stream so playback auto-advances even when the Tesla browser is minimized."""
-        q: asyncio.Queue[bytes] = asyncio.Queue(maxsize=12)
+        q: asyncio.Queue[bytes] = asyncio.Queue(maxsize=48)
 
         async def gen():
             hub.stream_subs.add(q)
@@ -438,6 +438,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                         str(msg.get("action", "")),
                         int(msg.get("index", 0) or 0),
                         int(msg.get("position_ms", 0) or 0),
+                    )
+                elif mtype == "player_error":
+                    logger.warning(
+                        "Player audio event: event=%s code=%s msg=%s gen=%s",
+                        str(msg.get("event", ""))[:32],
+                        msg.get("code"),
+                        str(msg.get("message", ""))[:160],
+                        msg.get("gen"),
                     )
         except WebSocketDisconnect:
             pass

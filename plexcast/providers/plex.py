@@ -105,11 +105,31 @@ class PlexClient:
 
     async def home_shelves(self) -> list[dict[str, Any]]:
         sec = self.cfg.plex_section
-        mc = await self.get_json(f"/hubs/sections/{sec}", {"includeStations": 1, "count": 14})
+
+        async def _recent_artists() -> list[dict[str, Any]]:
+            try:
+                rmc = await self.get_json(
+                    f"/library/sections/{sec}/all",
+                    {"type": 8, "sort": "lastViewedAt:desc", "X-Plex-Container-Start": 0, "X-Plex-Container-Size": 14},
+                )
+                return [self.card_item(m, "artist") for m in rmc.get("Metadata", []) if m.get("lastViewedAt")]
+            except Exception as exc:
+                logger.debug("Live recently played artists lookup failed: %s", exc)
+                return []
+
+        mc, recent_items = await asyncio.gather(
+            self.get_json(f"/hubs/sections/{sec}", {"includeStations": 1, "count": 14}),
+            _recent_artists(),
+        )
         shelves = []
+        replaced_recent = False
         for h in mc.get("Hub", []):
             metas = h.get("Metadata") or []
             hid = (h.get("hubIdentifier") or "").lower()
+            if recent_items and "recent.played" in hid:
+                shelves.append({"title": h.get("title", "Recently Played Music"), "id": hid, "items": recent_items})
+                replaced_recent = True
+                continue
             items = [
                 self.station_item(m)
                 if ("station" in hid or str(m.get("key", "")).startswith(f"/library/sections/{sec}/stations/"))
@@ -119,6 +139,8 @@ class PlexClient:
             ]
             if items:
                 shelves.append({"title": h.get("title", "Mix"), "id": hid, "items": items})
+        if recent_items and not replaced_recent:
+            shelves.insert(0, {"title": "Recently Played Music", "id": "music.recent.played", "items": recent_items})
         return shelves
 
     async def browse(self, tab: str, start: int = 0, size: int = 60) -> dict[str, Any]:

@@ -541,7 +541,20 @@ audio.addEventListener('pause', () => {
   if (streamHasStarted) { stateBaseOffsetMs = getEstimatedPosMs(); stateSyncedAtMs = Date.now(); }
 });
 audio.addEventListener('error', () => {
+  const err = audio.error;
+  wsSend({
+    type: 'player_error',
+    event: 'error',
+    code: err ? err.code : null,
+    message: err ? (err.message || '') : '',
+    gen: curStreamGen,
+  });
   if (curState.playing) setTimeout(() => { curStreamGen = -1; syncAudioStream(activeTrack(), true); }, 1500);
+});
+audio.addEventListener('ended', () => {
+  if (!curState.playing) return;
+  wsSend({type: 'player_error', event: 'ended', code: null, message: 'live stream ended unexpectedly', gen: curStreamGen});
+  setTimeout(() => { if (curState.playing) { curStreamGen = -1; syncAudioStream(activeTrack(), true); } }, 1500);
 });
 
 document.addEventListener('fullscreenchange', updateFsIcon);
