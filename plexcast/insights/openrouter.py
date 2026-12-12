@@ -38,12 +38,18 @@ class OpenRouterInsightsProvider:
                 "model": self.model,
                 "messages": [{"role": "user", "content": prompt}],
                 "temperature": 0.6,
-                "max_tokens": 1024,
+                "max_tokens": 1536,
+                "reasoning": {"exclude": True},
             },
-            timeout=20.0,
+            timeout=10.0,
         )
         if r.status_code != 200:
             raise RuntimeError(f"OpenRouter HTTP {r.status_code}: {(r.text or '')[:200]}")
         data = r.json()
-        raw = (((data.get("choices") or [{}])[0].get("message") or {}).get("content")) or "{}"
+        choice = (data.get("choices") or [{}])[0]
+        raw = ((choice.get("message") or {}).get("content")) or ""
+        if not raw.strip():
+            raise RuntimeError(
+                f"OpenRouter empty content (model={data.get('model')}, finish={choice.get('finish_reason')})"
+            )
         return parse_bubbles(str(raw))

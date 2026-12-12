@@ -236,6 +236,7 @@ async def generate_vh1_bubbles(
                 items = await provider.generate(http, prompt)
                 if len(items) >= 3:
                     return items[:9]
+                logger.info("%s insights returned %d bubble(s) for %s; trying next provider", provider.name, len(items), title)
             except Exception as exc:
                 logger.info("%s insights fallback for %s: %s", provider.name, title, exc)
 
