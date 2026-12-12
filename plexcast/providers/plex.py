@@ -60,7 +60,7 @@ class PlexClient:
         tok_qs = f"?token={token}" if token else ""
         art_tok = f"&token={token}" if token else ""
         return {
-            "ratingKey": rk,
+            "track_id": rk,
             "kind": "track",
             "title": m.get("title", "Unknown Track"),
             "artist": m.get("grandparentTitle") or m.get("originalTitle") or "",
@@ -83,7 +83,7 @@ class PlexClient:
             "playlist": f"Playlist ({m.get('leafCount', '')} tracks)",
         }
         return {
-            "ratingKey": str(m.get("ratingKey", "")),
+            "track_id": str(m.get("ratingKey", "")),
             "kind": kind,
             "title": m.get("title", "Untitled"),
             "artist": m.get("parentTitle") or m.get("title", ""),
@@ -96,7 +96,7 @@ class PlexClient:
     def station_item(self, m: dict[str, Any]) -> dict[str, Any]:
         thumb = m.get("thumb") or m.get("art") or ""
         return {
-            "ratingKey": str(m.get("key", "")),
+            "track_id": str(m.get("key", "")),
             "kind": "station",
             "title": m.get("title", "Station"),
             "subtitle": "Plexamp Station",
@@ -145,18 +145,18 @@ class PlexClient:
             ]
             gen_mc = await self.get_json(f"/library/sections/{sec}/genre")
             genres = [
-                {"ratingKey": str(g.get("key", "")), "kind": "genre", "title": g.get("title", "Genre"), "subtitle": "Genre Radio", "thumb": ""}
+                {"track_id": str(g.get("key", "")), "kind": "genre", "title": g.get("title", "Genre"), "subtitle": "Genre Radio", "thumb": ""}
                 for g in gen_mc.get("Directory", [])
             ]
             return {"stations": stations, "genres": genres}
         raise HTTPException(status_code=400, detail="Unknown tab")
 
-    async def expand_tracks(self, rk: str, kind: str) -> list[dict[str, Any]]:
+    async def expand_tracks(self, track_id: str, kind: str) -> list[dict[str, Any]]:
         http = self._require_http()
         sec, tok = self.cfg.plex_section, self.cfg.player_token
         if kind == "station":
             ident = await self.machine_id()
-            path = rk if rk.startswith("/") else f"/library/sections/{sec}/stations/{rk}"
+            path = track_id if track_id.startswith("/") else f"/library/sections/{sec}/stations/{track_id}"
             resp = await http.post(
                 f"{self.cfg.plex_url}/playQueues",
                 headers={**self.headers, "X-Plex-Client-Identifier": "plexcast"},
@@ -175,17 +175,17 @@ class PlexClient:
         if kind == "genre":
             mc = await self.get_json(
                 f"/library/sections/{sec}/all",
-                {"type": 10, "genre": rk, "sort": "random", "X-Plex-Container-Start": 0, "X-Plex-Container-Size": 40},
+                {"type": 10, "genre": track_id, "sort": "random", "X-Plex-Container-Start": 0, "X-Plex-Container-Size": 40},
             )
             return [self.track_item(m, tok) for m in mc.get("Metadata", [])[:40]]
 
         url_map = {
-            "track": f"/library/metadata/{rk}",
-            "album": f"/library/metadata/{rk}/children",
-            "artist": f"/library/metadata/{rk}/allLeaves",
-            "playlist": f"/playlists/{rk}/items",
+            "track": f"/library/metadata/{track_id}",
+            "album": f"/library/metadata/{track_id}/children",
+            "artist": f"/library/metadata/{track_id}/allLeaves",
+            "playlist": f"/playlists/{track_id}/items",
         }
-        mc = await self.get_json(url_map.get(kind, f"/library/metadata/{rk}/children"))
+        mc = await self.get_json(url_map.get(kind, f"/library/metadata/{track_id}/children"))
         return [self.track_item(m, tok) for m in mc.get("Metadata", [])[:100]]
 
     async def search(self, query: str) -> dict[str, list[dict[str, Any]]]:
@@ -229,7 +229,8 @@ class PlexClient:
     async def resolve_stream_source(self, trk: dict[str, Any]) -> tuple[str, dict[str, str]]:
         part_key = trk.get("part_key") or ""
         if not part_key:
-            metas = (await self.get_json(f"/library/metadata/{trk['ratingKey']}")).get("Metadata", [])
+            tid = trk.get("track_id") or ""
+            metas = (await self.get_json(f"/library/metadata/{tid}")).get("Metadata", [])
             if metas:
                 media = (metas[0].get("Media") or [{}])[0]
                 part_key = ((media.get("Part") or [{}])[0]).get("key", "")
@@ -259,13 +260,13 @@ class PlexClient:
         return resp.content, resp.headers.get("content-type", "image/jpeg")
 
     async def open_direct_stream(
-        self, rating_key: str, range_header: str | None = None
+        self, track_id: str, range_header: str | None = None
     ) -> tuple[int, str, dict[str, str], AsyncIterator[bytes]]:
         if self.http is None:
             raise HTTPException(status_code=503, detail="Provider not started")
-        if not rating_key.isdigit():
-            raise HTTPException(status_code=400, detail="Invalid ratingKey")
-        metas = (await self.get_json(f"/library/metadata/{rating_key}")).get("Metadata", [])
+        if not track_id.isdigit():
+            raise HTTPException(status_code=400, detail="Invalid track_id")
+        metas = (await self.get_json(f"/library/metadata/{track_id}")).get("Metadata", [])
         if not metas:
             raise HTTPException(status_code=404, detail="Track not found")
         media = (metas[0].get("Media") or [{}])[0]
@@ -277,7 +278,7 @@ class PlexClient:
         else:
             url = f"{self.cfg.plex_url}/music/:/transcode/universal/start.mp3"
             params = {
-                "path": f"/library/metadata/{rating_key}",
+                "path": f"/library/metadata/{track_id}",
                 "mediaIndex": "0",
                 "partIndex": "0",
                 "protocol": "http",
@@ -300,29 +301,29 @@ class PlexClient:
 
         return up.status_code, up.headers.get("content-type", "audio/mpeg"), fwd, chunks()
 
-    async def scrobble(self, rating_key: str) -> None:
+    async def scrobble(self, track_id: str) -> None:
         """Record a completed/qualified play back to Plex (updates play count & Recently Played)."""
-        if not self.http or not rating_key or not str(rating_key).isdigit():
+        if not self.http or not track_id or not str(track_id).isdigit():
             return
         try:
             resp = await self.http.get(
                 f"{self.cfg.plex_url}/:/scrobble",
                 headers={**self.headers, "X-Plex-Client-Identifier": "plexcast"},
-                params={"key": str(rating_key), "identifier": "com.plexapp.plugins.library"},
+                params={"key": str(track_id), "identifier": "com.plexapp.plugins.library"},
                 timeout=8.0,
             )
             if resp.status_code == 200:
-                logger.info("Scrobbled track %s to Plex", rating_key)
+                logger.info("Scrobbled track %s to Plex", track_id)
             else:
-                logger.warning("Plex scrobble failed for %s: HTTP %s", rating_key, resp.status_code)
+                logger.warning("Plex scrobble failed for %s: HTTP %s", track_id, resp.status_code)
         except Exception as exc:
-            logger.warning("Plex scrobble error for %s: %s", rating_key, exc)
+            logger.warning("Plex scrobble error for %s: %s", track_id, exc)
 
-    async def track_insights(self, rating_key: str) -> dict[str, Any]:
+    async def track_insights(self, track_id: str) -> dict[str, Any]:
         """Gather Plex rich metadata, internet artwork fallback, and 3-9 VH1 trivia bubbles."""
-        if rating_key in self.insights_cache:
-            self.insights_cache.move_to_end(rating_key)
-            return self.insights_cache[rating_key]
+        if track_id in self.insights_cache:
+            self.insights_cache.move_to_end(track_id)
+            return self.insights_cache[track_id]
 
         http = self._require_http()
 
@@ -336,7 +337,7 @@ class PlexClient:
                 logger.debug("Plex metadata lookup failed for %s: %s", rk, exc)
                 return {}
 
-        tm = await fetch_meta(rating_key)
+        tm = await fetch_meta(track_id)
         if not tm:
             raise HTTPException(status_code=404, detail="Track not found")
 
@@ -415,7 +416,7 @@ class PlexClient:
         )
 
         result = {
-            "ratingKey": rating_key,
+            "track_id": track_id,
             "title": title,
             "artist": artist,
             "album": album,
@@ -432,14 +433,14 @@ class PlexClient:
             "flavor": flavor,
             "bubbles": bubbles,
         }
-        self.insights_cache[rating_key] = result
+        self.insights_cache[track_id] = result
         while len(self.insights_cache) > 50:
             self.insights_cache.popitem(last=False)
         return result
 
-    async def build_seed_radio(self, seed_keys: list[str], count: int = 25) -> list[dict[str, Any]]:
+    async def build_seed_radio(self, seed_ids: list[str], count: int = 25) -> list[dict[str, Any]]:
         sec, tok = self.cfg.plex_section, self.cfg.player_token
-        clean = [str(k) for k in seed_keys if str(k).isdigit()][-10:]
+        clean = [str(k) for k in seed_ids if str(k).isdigit()][-10:]
         seed_set = set(clean)
 
         async def fetch_one(rk: str) -> dict[str, Any] | None:
@@ -496,7 +497,7 @@ class PlexClient:
         if len(pool) < 5:
             try:
                 for t in await self.expand_tracks(f"/library/sections/{sec}/stations/1", "station"):
-                    if t["ratingKey"] not in seed_set and t["ratingKey"] not in candidates:
+                    if t["track_id"] not in seed_set and t["track_id"] not in candidates:
                         pool.append(t)
             except Exception as exc:
                 logger.warning("Seed radio station fallback failed: %s", exc)

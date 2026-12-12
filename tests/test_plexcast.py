@@ -28,13 +28,14 @@ class _StubProvider:
     async def home_shelves(self) -> list[dict[str, Any]]: return []
     async def browse(self, tab: str, start: int = 0, size: int = 60) -> dict[str, Any]: return {}
     async def search(self, query: str) -> dict[str, list[dict[str, Any]]]: return {}
-    async def expand_tracks(self, rk: str, kind: str) -> list[dict[str, Any]]: return []
-    async def track_insights(self, rating_key: str) -> dict[str, Any]: return {}
-    async def build_seed_radio(self, seed_keys: list[str], count: int = 25) -> list[dict[str, Any]]:
-        return [{"ratingKey": "900", "title": "Radio Track", "artist": "Auto", "duration_ms": 180000}]
+    async def expand_tracks(self, track_id: str, kind: str) -> list[dict[str, Any]]: return []
+    async def track_insights(self, track_id: str) -> dict[str, Any]: return {}
+    async def build_seed_radio(self, seed_ids: list[str], count: int = 25) -> list[dict[str, Any]]:
+        return [{"track_id": "900", "title": "Radio Track", "artist": "Auto", "duration_ms": 180000}]
     async def resolve_stream_source(self, trk: dict[str, Any]) -> tuple[str, dict[str, str]]: return ("", {})
+    async def scrobble(self, track_id: str) -> None: ...
     async def fetch_art(self, path: str) -> tuple[bytes, str]: return (b"", "image/jpeg")
-    async def open_direct_stream(self, rating_key: str, range_header: str | None = None): raise NotImplementedError
+    async def open_direct_stream(self, track_id: str, range_header: str | None = None): raise NotImplementedError
 
 
 class _FakeStdout:
@@ -147,7 +148,8 @@ class PlexProviderTests(unittest.TestCase):
                 "Media": [{"container": "flac", "Part": [{"key": "/library/parts/1/file.flac"}]}],
             }
         )
-        self.assertEqual(item["ratingKey"], "123")
+        self.assertEqual(item["track_id"], "123")
+        self.assertNotIn("ratingKey", item)
         self.assertEqual(item["subtitle"], "Artist · Album")
         self.assertEqual(item["container"], "flac")
         self.assertEqual(item["stream_url"], "/car/stream/123")
@@ -235,33 +237,33 @@ if (unique.size !== files.length) {
 class HubStateTests(unittest.IsolatedAsyncioTestCase):
     async def test_queue_next_prev_and_auto_radio(self) -> None:
         hub = HubState(cfg=Settings(), provider=_StubProvider())
-        t1 = {"ratingKey": "1", "title": "One", "artist": "A", "duration_ms": 100000}
-        t2 = {"ratingKey": "2", "title": "Two", "artist": "B", "duration_ms": 100000}
+        t1 = {"track_id": "1", "title": "One", "artist": "A", "duration_ms": 100000}
+        t2 = {"track_id": "2", "title": "Two", "artist": "B", "duration_ms": 100000}
 
         await hub.set_queue([t1, t2], bump=False)
-        self.assertEqual(hub.current_track()["ratingKey"], "1")
+        self.assertEqual(hub.current_track()["track_id"], "1")
         self.assertEqual(len(hub.data["queue"]), 1)
 
         await hub.apply_control("next")
-        self.assertEqual(hub.current_track()["ratingKey"], "2")
-        self.assertEqual([h["ratingKey"] for h in hub.data["history"]], ["1"])
+        self.assertEqual(hub.current_track()["track_id"], "2")
+        self.assertEqual([h["track_id"] for h in hub.data["history"]], ["1"])
 
         await hub.apply_control("prev")
-        self.assertEqual(hub.current_track()["ratingKey"], "1")
-        self.assertEqual(hub.data["queue"][0]["ratingKey"], "2")
+        self.assertEqual(hub.current_track()["track_id"], "1")
+        self.assertEqual(hub.data["queue"][0]["track_id"], "2")
 
         await hub.apply_control("next")
         await hub.apply_control("next")
-        self.assertEqual(hub.current_track()["ratingKey"], "900")
+        self.assertEqual(hub.current_track()["track_id"], "900")
 
     async def test_queue_pick_drops_skipped_items_and_seek_clamps(self) -> None:
         hub = HubState(cfg=Settings(), provider=_StubProvider())
-        tracks = [{"ratingKey": str(i), "title": f"T{i}", "duration_ms": 60000} for i in range(1, 5)]
+        tracks = [{"track_id": str(i), "title": f"T{i}", "duration_ms": 60000} for i in range(1, 5)]
         await hub.set_queue(tracks, bump=False)
 
         await hub.apply_control("queue_pick", index=1)  # picks T3, drops T2
-        self.assertEqual(hub.current_track()["ratingKey"], "3")
-        self.assertEqual([t["ratingKey"] for t in hub.data["queue"]], ["4"])
+        self.assertEqual(hub.current_track()["track_id"], "3")
+        self.assertEqual([t["track_id"] for t in hub.data["queue"]], ["4"])
 
         await hub.apply_control("seek", position_ms=999999)
         self.assertEqual(hub.data["track_offset_ms"], 60000)
@@ -270,27 +272,29 @@ class HubStateTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_override_track_preserves_queue_and_resumes_after_end(self) -> None:
         hub = HubState(cfg=Settings(), provider=_StubProvider())
-        t1 = {"ratingKey": "1", "title": "Main", "duration_ms": 100000}
-        t2 = {"ratingKey": "2", "title": "NextUp", "duration_ms": 100000}
-        hist_pick = {"ratingKey": "77", "title": "OldFav", "duration_ms": 100000}
+        t1 = {"track_id": "1", "title": "Main", "duration_ms": 100000}
+        t2 = {"track_id": "2", "title": "NextUp", "duration_ms": 100000}
+        hist_pick = {"track_id": "77", "title": "OldFav", "duration_ms": 100000}
 
         await hub.set_queue([t1, t2], bump=False)
         await hub.set_override_track(hist_pick, playing=True)
-        self.assertEqual(hub.current_track()["ratingKey"], "77")
+        self.assertEqual(hub.current_track()["track_id"], "77")
 
         await hub.advance_after_track_end()
         self.assertIsNone(hub.data["override_track"])
-        self.assertEqual(hub.current_track()["ratingKey"], "1")
-        self.assertEqual([t["ratingKey"] for t in hub.data["queue"]], ["2"])
+        self.assertEqual(hub.current_track()["track_id"], "1")
+        self.assertEqual([t["track_id"] for t in hub.data["queue"]], ["2"])
 
     async def test_history_sync_sanitizes_part_key(self) -> None:
         hub = HubState(cfg=Settings(), provider=_StubProvider())
         await hub.sync_history([
-            {"ratingKey": "42", "title": "Safe", "part_key": "/:/prefs", "stream_url": "evil"},
-            {"ratingKey": "../bad", "title": "Dropped"},
+            {"track_id": "42", "title": "Safe", "part_key": "/:/prefs", "stream_url": "evil"},
+            {"ratingKey": "43", "title": "Legacy"},
+            {"track_id": "../bad", "title": "Dropped"},
         ])
-        self.assertEqual(len(hub.data["history"]), 1)
-        self.assertEqual(hub.data["history"][0]["ratingKey"], "42")
+        self.assertEqual(len(hub.data["history"]), 2)
+        self.assertEqual(hub.data["history"][0]["track_id"], "42")
+        self.assertEqual(hub.data["history"][1]["track_id"], "43")
         self.assertNotIn("part_key", hub.data["history"][0])
 
     async def test_bump_stream_sends_eof_sentinel_to_stale_subs(self) -> None:
@@ -334,6 +338,39 @@ class HubStateTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(hub.ogg_header, b"")
         self.assertTrue(q.empty())
+
+    async def test_enqueue_defaults_to_append_and_autoplays_only_when_idle(self) -> None:
+        hub = HubState(cfg=Settings(), provider=_StubProvider())
+        t1 = {"track_id": "1", "title": "First", "duration_ms": 100000}
+        t2 = {"track_id": "2", "title": "Second", "duration_ms": 100000}
+        t3 = {"track_id": "3", "title": "Third", "duration_ms": 100000}
+
+        # Nothing playing -> auto-starts first track, queues rest
+        await hub.enqueue_tracks([t1, t2])
+        self.assertEqual(hub.current_track()["track_id"], "1")
+        self.assertEqual([t["track_id"] for t in hub.data["queue"]], ["2"])
+        gen_after_start = hub.data["stream_gen"]
+
+        # Track already playing -> appends to queue without bumping stream
+        await hub.enqueue_tracks([t3])
+        self.assertEqual(hub.current_track()["track_id"], "1")
+        self.assertEqual([t["track_id"] for t in hub.data["queue"]], ["2", "3"])
+        self.assertEqual(hub.data["stream_gen"], gen_after_start)
+
+    async def test_play_now_forces_next_and_preserves_existing_queue(self) -> None:
+        hub = HubState(cfg=Settings(), provider=_StubProvider())
+        t1 = {"track_id": "1", "title": "Current", "duration_ms": 100000}
+        t2 = {"track_id": "2", "title": "Queued", "duration_ms": 100000}
+        t9 = {"track_id": "9", "title": "Interrupt", "duration_ms": 100000}
+
+        await hub.enqueue_tracks([t1, t2])
+        gen_before = hub.data["stream_gen"]
+
+        await hub.play_now_tracks([t9])
+        self.assertEqual(hub.current_track()["track_id"], "9")
+        self.assertEqual([h["track_id"] for h in hub.data["history"]], ["1"])
+        self.assertEqual([t["track_id"] for t in hub.data["queue"]], ["2"])
+        self.assertGreater(hub.data["stream_gen"], gen_before)
 
 
 if __name__ == "__main__":

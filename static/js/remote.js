@@ -82,9 +82,9 @@ const makeCard = (item) => el('div', {cls: 'card' + (item.kind === 'artist' ? ' 
   el('div', {cls: 'card-s', text: item.subtitle || item.kind || ''}),
 );
 
-const makeSongRow = (trk) => el('div', {
+const makeSongRow = (trk, defaultMode = 'queue') => el('div', {
   cls: 'song-row',
-  onclick: () => playPayload({tracks: [trk], shuffle: false, start_index: 0, title: trk.title}),
+  onclick: () => playPayload({tracks: [trk], mode: defaultMode, title: trk.title}),
 },
   el('img', {src: trk.thumb || '', loading: 'lazy', alt: ''}),
   el('div', {cls: 'song-row-txt'},
@@ -92,6 +92,16 @@ const makeSongRow = (trk) => el('div', {
     el('div', {cls: 'song-row-s', text: trk.subtitle || trk.artist || ''}),
   ),
   el('div', {cls: 'song-dur', text: fmtDur(trk.duration_ms)}),
+  defaultMode !== 'play_now' && el('button', {
+    cls: 'song-play-now',
+    title: 'Play now',
+    'aria-label': 'Play now',
+    html: icon('play', 'ic sm'),
+    onclick: (e) => {
+      e.stopPropagation();
+      playPayload({tracks: [trk], mode: 'play_now', title: trk.title});
+    },
+  }),
 );
 
 const makeShelf = (title, items) => items.length && el('section', {cls: 'shelf'},
@@ -127,16 +137,16 @@ function renderDetailList(cfg) {
         el('div', {cls: 'detail-actions'},
           el('button', {
             cls: 'act-btn primary',
-            html: `${icon('play', 'ic')} Play All`,
-            onclick: () => playPayload({tracks: cfg.tracks, shuffle: false, start_index: 0, title: cfg.title}),
+            html: `${icon('play', 'ic')} Queue All`,
+            onclick: () => playPayload({tracks: cfg.tracks, mode: 'queue', shuffle: false, title: cfg.title}),
           }),
           el('button', {
             cls: 'act-btn secondary',
-            html: `${icon('shuffle', 'ic sm')} Play All Shuffled`,
-            onclick: () => playPayload({tracks: cfg.tracks, shuffle: true, title: cfg.title + ' (Shuffled)'}),
+            html: `${icon('shuffle', 'ic sm')} Queue All Shuffled`,
+            onclick: () => playPayload({tracks: cfg.tracks, mode: 'queue', shuffle: true, title: cfg.title + ' (Shuffled)'}),
           }),
         ),
-        el('div', {cls: 'song-list'}, cfg.tracks.map(makeSongRow)),
+        el('div', {cls: 'song-list'}, cfg.tracks.map(t => makeSongRow(t, cfg.defaultMode || 'queue'))),
       ]
     : el('div', {cls: 'empty', text: 'No tracks yet.'});
 
@@ -191,6 +201,7 @@ function renderHistoryTracks() {
     thumb: '',
     fallbackIcon: icon('history', 'ic lg'),
     tracks: hist,
+    defaultMode: 'play_now',
     onBack: () => { inHistoryView = false; switchTab(activeTab); },
   });
 }
@@ -216,7 +227,7 @@ const openHistoryView = () => { inHistoryView = true; contentEl.scrollTop = 0; r
 const togglePlay = () => ctrl(curState.playing ? 'pause' : 'play');
 
 function onSelectItem(item) {
-  if (item.kind === 'track') playPayload({ratingKey: item.ratingKey, kind: 'track', title: item.title});
+  if (item.kind === 'track') playPayload({track_id: item.track_id, kind: 'track', mode: 'queue', title: item.title});
   else openDetailView(item);
 }
 
@@ -265,7 +276,9 @@ async function ctrl(action) {
 }
 
 async function playPayload(payload) {
-  showToast('Starting ' + (payload.title || 'playback') + '...');
+  const isNow = payload.mode === 'play_now';
+  const wasEmpty = !(curState.override_track || curState.current_track);
+  showToast((isNow || wasEmpty ? 'Starting ' : 'Queuing ') + (payload.title || 'tracks') + '...');
   try {
     const r = await fetch('/car/api/play' + tokQ, {
       method: 'POST',
@@ -274,13 +287,13 @@ async function playPayload(payload) {
     });
     if (!r.ok) {
       const d = await r.json().catch(() => ({}));
-      return showToast(d.detail || 'Could not play item');
+      return showToast(d.detail || 'Could not queue item');
     }
     const data = await r.json();
     if (data.state) renderState(data.state);
-    showToast('Playing ' + (payload.title || 'queue'));
+    showToast((isNow || wasEmpty ? 'Playing ' : 'Queued ') + (payload.title || 'tracks'));
   } catch (e) {
-    showToast('Play failed: ' + e.message);
+    showToast('Action failed: ' + e.message);
   }
 }
 
@@ -288,7 +301,7 @@ async function openDetailView(item) {
   inHistoryView = false;
   contentEl.scrollTop = 0;
   mount(contentEl, el('div', {cls: 'empty', text: 'Loading tracks...'}));
-  const d = await (await fetch(apiUrl('/car/api/detail', `ratingKey=${encodeURIComponent(item.ratingKey)}&kind=${encodeURIComponent(item.kind)}`))).json();
+  const d = await (await fetch(apiUrl('/car/api/detail', `track_id=${encodeURIComponent(item.track_id)}&kind=${encodeURIComponent(item.kind)}`))).json();
   const tracks = d.tracks || [];
   renderDetailList({
     title: item.title || 'Tracks',
@@ -360,7 +373,7 @@ async function runSearch(q) {
       makeShelf('Playlists', playlists),
       tracks.length && el('section', {cls: 'shelf'},
         el('div', {cls: 'shelf-title', text: 'Songs'}),
-        el('div', {cls: 'song-list', style: {padding: '0 16px'}}, tracks.map(makeSongRow)),
+        el('div', {cls: 'song-list', style: {padding: '0 16px'}}, tracks.map(t => makeSongRow(t, 'queue'))),
       ),
     );
   } catch (e) {

@@ -281,15 +281,15 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return JSONResponse(await provider.search(q))
 
     @app.get("/car/api/detail", dependencies=[Depends(auth.require_session)])
-    async def api_detail(ratingKey: str = "", kind: str = "album") -> JSONResponse:
-        if not ratingKey:
-            raise HTTPException(status_code=400, detail="Missing ratingKey")
-        tracks = await provider.expand_tracks(ratingKey, kind)
+    async def api_detail(track_id: str = "", kind: str = "album") -> JSONResponse:
+        if not track_id:
+            raise HTTPException(status_code=400, detail="Missing track_id")
+        tracks = await provider.expand_tracks(track_id, kind)
         return JSONResponse({"tracks": tracks, "count": len(tracks)})
 
-    @app.get("/car/api/track-insights/{rating_key}", dependencies=[Depends(auth.require_session)])
-    async def api_track_insights(rating_key: str) -> JSONResponse:
-        return JSONResponse(await provider.track_insights(rating_key))
+    @app.get("/car/api/track-insights/{track_id}", dependencies=[Depends(auth.require_session)])
+    async def api_track_insights(track_id: str) -> JSONResponse:
+        return JSONResponse(await provider.track_insights(track_id))
 
     @app.post("/car/api/radio/from-seeds", dependencies=[Depends(auth.require_session)])
     async def api_radio_from_seeds(request: Request) -> JSONResponse:
@@ -306,18 +306,26 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         if isinstance(provided, list) and provided:
             tracks = list(provided)
         else:
-            rk = str(body.get("ratingKey", ""))
-            if not rk:
-                raise HTTPException(status_code=400, detail="Missing ratingKey")
-            tracks = await provider.expand_tracks(rk, str(body.get("kind", "track")))
+            tid = str(body.get("track_id") or "")
+            if not tid:
+                raise HTTPException(status_code=400, detail="Missing track_id")
+            tracks = await provider.expand_tracks(tid, str(body.get("kind", "track")))
         if not tracks:
             raise HTTPException(status_code=404, detail="No tracks found")
         shuffle = bool(body.get("shuffle", False))
         if shuffle:
             random.shuffle(tracks)
         start_idx = 0 if shuffle else int(body.get("start_index", 0) or 0)
+        if start_idx > 0 and start_idx < len(tracks):
+            tracks = tracks[start_idx:]
         title = str(body.get("title", ""))
-        await hub.set_queue(tracks, start_idx, f"Playing {title}" if title else "")
+        mode = str(body.get("mode", "queue")).lower()
+        if mode == "play_now":
+            await hub.play_now_tracks(tracks, f"Playing {title}" if title else "")
+        elif mode == "replace":
+            await hub.set_queue(tracks, 0, f"Playing {title}" if title else "")
+        else:
+            await hub.enqueue_tracks(tracks, f"Queued {title}" if title else "")
         return JSONResponse({"ok": True, "state": hub.data})
 
     @app.post("/car/api/control", dependencies=[Depends(auth.require_session)])
@@ -378,9 +386,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             },
         )
 
-    @app.get("/car/stream/{rating_key}", dependencies=[Depends(auth.require_session)])
-    async def proxy_stream(rating_key: str, request: Request) -> StreamingResponse:
-        status, media_type, fwd, chunks = await provider.open_direct_stream(rating_key, request.headers.get("range"))
+    @app.get("/car/stream/{track_id}", dependencies=[Depends(auth.require_session)])
+    async def proxy_stream(track_id: str, request: Request) -> StreamingResponse:
+        status, media_type, fwd, chunks = await provider.open_direct_stream(track_id, request.headers.get("range"))
         return StreamingResponse(chunks, status_code=status, media_type=media_type, headers=fwd)
 
     # --- WebSocket Hub ---
@@ -407,15 +415,18 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                     continue
                 mtype = msg.get("type")
                 if mtype == "play":
-                    tracks = await provider.expand_tracks(str(msg.get("ratingKey", "")), str(msg.get("kind", "track")))
+                    tracks = await provider.expand_tracks(str(msg.get("track_id", "")), str(msg.get("kind", "track")))
                     if tracks:
-                        await hub.set_queue(tracks)
+                        if msg.get("mode") == "play_now":
+                            await hub.play_now_tracks(tracks)
+                        else:
+                            await hub.enqueue_tracks(tracks)
                 elif mtype == "history_sync" and isinstance(msg.get("history"), list):
                     await hub.sync_history(msg["history"])
                 elif mtype == "now_playing" and isinstance(msg.get("track"), dict):
-                    rk = str(msg["track"].get("ratingKey", "")).strip()
-                    if rk.isdigit():
-                        resolved = await provider.expand_tracks(rk, "track")
+                    tid = str(msg["track"].get("track_id") or msg["track"].get("ratingKey") or "").strip()
+                    if tid.isdigit():
+                        resolved = await provider.expand_tracks(tid, "track")
                         if resolved:
                             await hub.set_override_track(resolved[0], playing=bool(msg.get("playing", True)))
                 elif mtype == "auto_radio":

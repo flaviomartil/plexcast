@@ -130,21 +130,21 @@ class HubState:
                 pass
 
     def record_history(self, trk: dict[str, Any] | None) -> None:
-        if not trk or not trk.get("ratingKey"):
+        if not trk or not trk.get("track_id"):
             return
         hist = self.data["history"]
-        if hist and hist[-1].get("ratingKey") == trk["ratingKey"]:
+        if hist and hist[-1].get("track_id") == trk["track_id"]:
             return
-        hist.append({k: trk.get(k, "") for k in ("ratingKey", "kind", "title", "artist", "album", "subtitle", "duration_ms", "thumb", "stream_url", "part_key")})
+        hist.append({k: trk.get(k, "") for k in ("track_id", "kind", "title", "artist", "album", "subtitle", "duration_ms", "thumb", "stream_url", "part_key")})
         if len(hist) > 100:
             self.data["history"] = hist[-100:]
 
     def _maybe_scrobble(self, trk: dict[str, Any] | None, token: str) -> None:
         """Fire-and-forget scrobble once per track play instance."""
-        if not trk or not trk.get("ratingKey") or not token or self._scrobbled_token == token:
+        if not trk or not trk.get("track_id") or not token or self._scrobbled_token == token:
             return
         self._scrobbled_token = token
-        asyncio.create_task(self.provider.scrobble(str(trk["ratingKey"])))
+        asyncio.create_task(self.provider.scrobble(str(trk["track_id"])))
 
     def current_track(self) -> dict[str, Any] | None:
         return self.data.get("override_track") or self.data.get("current_track")
@@ -171,7 +171,7 @@ class HubState:
         payload = json.dumps(
             {
                 "type": "heartbeat",
-                "ratingKey": (cur or {}).get("ratingKey", ""),
+                "track_id": (cur or {}).get("track_id", ""),
                 "position_ms": pos,
                 "duration_ms": dur,
                 "playing": bool(self.data.get("playing")),
@@ -204,6 +204,37 @@ class HubState:
         for ws in dead:
             self.ws_clients.discard(ws)
             self.ws_players.discard(ws)
+
+    async def enqueue_tracks(self, tracks: list[dict[str, Any]], status: str = "") -> None:
+        """Append tracks to the backend-mastered queue; auto-start if nothing is currently playing."""
+        if not tracks:
+            return
+        async with self.lock():
+            if not self.current_track():
+                await self._set_queue_locked(tracks, start_index=0, status=status, bump=True)
+                return
+            self.data["queue"].extend(tracks)
+            self.data["status_text"] = status or f"Queued {tracks[0].get('title', 'tracks')}"
+            await self.broadcast()
+
+    async def play_now_tracks(self, tracks: list[dict[str, Any]], status: str = "") -> None:
+        """Force an immediate 'next'-style transition to play tracks now while preserving the existing queue."""
+        if not tracks:
+            return
+        async with self.lock():
+            prev = self.current_track()
+            if prev and not self.data.get("override_track"):
+                self.record_history(prev)
+            self.data["override_track"] = None
+            self.data["current_track"] = tracks[0]
+            # Prepend any remaining tracks ahead of the existing queue so nothing in the queue is lost
+            if len(tracks) > 1:
+                self.data["queue"] = list(tracks[1:]) + self.data["queue"]
+            self.data["playing"] = True
+            self.data["status_text"] = status or f"Playing {tracks[0].get('title', 'Track')}"
+            self._reset_clock(0, playing=True)
+            self.bump_stream()
+            await self.broadcast()
 
     async def set_queue(self, tracks: list[dict[str, Any]], start_index: int = 0, status: str = "", bump: bool = True) -> None:
         async with self.lock():
@@ -240,21 +271,24 @@ class HubState:
             await self.broadcast()
 
     async def sync_history(self, items: list[dict[str, Any]]) -> None:
-        safe_keys = ("ratingKey", "kind", "title", "artist", "album", "subtitle", "duration_ms", "thumb")
-        sanitized = [
-            {k: item.get(k, "") for k in safe_keys}
-            for item in items[-100:]
-            if isinstance(item, dict) and str(item.get("ratingKey", "")).isdigit()
-        ]
+        safe_keys = ("kind", "title", "artist", "album", "subtitle", "duration_ms", "thumb")
+        sanitized: list[dict[str, Any]] = []
+        for item in items[-100:]:
+            if not isinstance(item, dict):
+                continue
+            tid = str(item.get("track_id") or item.get("ratingKey") or "")
+            if not tid.isdigit():
+                continue
+            sanitized.append({"track_id": tid, **{k: item.get(k, "") for k in safe_keys}})
         async with self.lock():
             self.data["history"] = sanitized
             await self.broadcast()
 
     async def _start_auto_radio_locked(self, bump: bool) -> bool:
-        seeds = [t["ratingKey"] for t in self.data["history"][-10:] if t.get("ratingKey")]
+        seeds = [t["track_id"] for t in self.data["history"][-10:] if t.get("track_id")]
         cur = self.current_track()
-        if cur and cur.get("ratingKey") and (not seeds or seeds[-1] != cur["ratingKey"]):
-            seeds = (seeds + [cur["ratingKey"]])[-10:]
+        if cur and cur.get("track_id") and (not seeds or seeds[-1] != cur["track_id"]):
+            seeds = (seeds + [cur["track_id"]])[-10:]
         tracks = await self.provider.build_seed_radio(seeds, count=25)
         if tracks:
             await self._set_queue_locked(tracks, 0, "Auto Radio · Based on recent tracks", bump=bump)
@@ -467,7 +501,7 @@ class HubState:
                 burst_ms = 0 if self._encoder_primed else 1800
                 pace_t0 = 0.0
                 last_hb = 0.0
-                play_token = f"{gen_before}:{trk.get('ratingKey', '')}"
+                play_token = f"{gen_before}:{trk.get('track_id', '')}"
                 dur_ms = int(trk.get("duration_ms", 0) or 0)
                 scrobble_at_ms = min(90000, dur_ms // 2) if dur_ms > 0 else 60000
                 try:

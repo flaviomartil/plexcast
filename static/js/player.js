@@ -396,19 +396,19 @@ function cycleTheme() {
 
 /* --- Async API, Pairing & WebSocket --- */
 async function loadTrackInsights(track) {
-  const rk = track && track.ratingKey ? String(track.ratingKey) : '';
-  if (rk === insightsTrackKey) return;
-  insightsTrackKey = rk;
+  const tid = track && (track.track_id || track.ratingKey) ? String(track.track_id || track.ratingKey) : '';
+  if (tid === insightsTrackKey) return;
+  insightsTrackKey = tid;
   insightsData = null;
   revealedBubbles = [];
   pendingBubbles = [];
   if (activeTab === 'now') renderTab();
-  if (!rk) return;
+  if (!tid) return;
   try {
-    const r = await fetch(`/car/api/track-insights/${encodeURIComponent(rk)}${tokQ}`);
-    if (!r.ok || insightsTrackKey !== rk) return;
+    const r = await fetch(`/car/api/track-insights/${encodeURIComponent(tid)}${tokQ}`);
+    if (!r.ok || insightsTrackKey !== tid) return;
     const data = await r.json();
-    if (insightsTrackKey !== rk) return;
+    if (insightsTrackKey !== tid) return;
     insightsData = data;
     if (data.art_url && !track.thumb) npArt.src = data.art_url;
     scheduleVh1Bubbles(data.bubbles || [], data.duration_ms || 210000);
