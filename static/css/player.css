@@ -312,6 +312,31 @@
   }
 
   /* Queue / History Track Rows */
+  .history-bar {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 10px;
+    margin-bottom: 10px;
+  }
+  .hist-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    height: 40px;
+    padding: 0 14px;
+    border-radius: 12px;
+    border: 1px solid var(--border);
+    background: var(--surface);
+    color: var(--sub);
+    font: 600 14px var(--font);
+    cursor: pointer;
+    transition: background 0.12s, color 0.12s, border-color 0.12s;
+  }
+  .hist-btn svg { width: 18px; height: 18px; fill: currentColor; }
+  .hist-btn:active { background: var(--surface2); color: var(--txt); }
+  .hist-btn.active { color: var(--accent); border-color: rgba(0,212,255,0.38); }
+  .hist-btn.danger:hover { color: #f87171; border-color: rgba(248,113,113,0.38); }
   .track-list { display: flex; flex-direction: column; gap: 8px; }
   .track-row {
     display: flex;

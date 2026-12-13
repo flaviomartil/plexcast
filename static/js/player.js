@@ -17,7 +17,6 @@ const audio = $('audio');
 const wsBadge = $('wsBadge');
 const tabBody = $('tabBody');
 const queueCnt = $('queueCnt');
-const histCnt = $('histCnt');
 const npArt = $('npArt');
 const npArtBtn = $('npArtBtn');
 const npTitle = $('npTitle');
@@ -32,6 +31,7 @@ let curState = {};
 let activeTab = 'now';
 let curStreamGen = -1;
 let trackHistory = loadHistory();
+let historyOldestFirst = false;
 let showRemaining = false;
 let stateBaseOffsetMs = 0;
 let stateSyncedAtMs = Date.now();
@@ -203,7 +203,6 @@ function renderPlayingNow(active) {
 function renderTab() {
   const q = curState.queue || [];
   queueCnt.textContent = String(q.length);
-  histCnt.textContent = String(trackHistory.length);
   $('listScroller').classList.toggle('now-mode', activeTab === 'now');
 
   if (activeTab === 'now') return renderPlayingNow(activeTrack());
@@ -219,12 +218,41 @@ function renderTab() {
     if (!trackHistory.length) {
       return mount(tabBody, el('div', {cls: 'empty', text: 'No history yet. Played songs will appear here (up to 100).'}));
     }
+    const bar = el('div', {cls: 'history-bar'},
+      el('button', {
+        cls: 'hist-btn' + (historyOldestFirst ? ' active' : ''),
+        title: historyOldestFirst ? 'Showing oldest first' : 'Showing newest first',
+        'aria-label': 'Reverse history sort order',
+        html: `${icon('sort')}<span>${historyOldestFirst ? 'Oldest' : 'Newest'}</span>`,
+        onclick: () => { historyOldestFirst = !historyOldestFirst; renderTab(); },
+      }),
+      el('button', {
+        cls: 'hist-btn danger',
+        title: 'Clear history',
+        'aria-label': 'Clear history',
+        html: `${icon('trash')}<span>Clear</span>`,
+        onclick: clearHistory,
+      }),
+    );
     const rows = [];
-    for (let idx = trackHistory.length - 1; idx >= 0; idx--) {
-      rows.push(makeTrackRow(trackHistory[idx], {onClick: () => selectHistoryTrack(idx)}));
+    if (historyOldestFirst) {
+      for (let idx = 0; idx < trackHistory.length; idx++) {
+        rows.push(makeTrackRow(trackHistory[idx], {onClick: () => selectHistoryTrack(idx)}));
+      }
+    } else {
+      for (let idx = trackHistory.length - 1; idx >= 0; idx--) {
+        rows.push(makeTrackRow(trackHistory[idx], {onClick: () => selectHistoryTrack(idx)}));
+      }
     }
-    mount(tabBody, el('div', {cls: 'track-list'}, rows));
+    mount(tabBody, bar, el('div', {cls: 'track-list'}, rows));
   }
+}
+
+function clearHistory() {
+  trackHistory = [];
+  saveHistory(true);
+  renderTab();
+  showToast('History cleared');
 }
 
 function render(st) {
