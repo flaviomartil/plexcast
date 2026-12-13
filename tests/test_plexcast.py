@@ -379,6 +379,52 @@ class HubStateTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([t["track_id"] for t in hub.data["queue"]], ["2"])
         self.assertGreater(hub.data["stream_gen"], gen_before)
 
+    async def test_queue_remove_proposal_occ_and_identity_guards(self) -> None:
+        hub = HubState(cfg=Settings(), provider=_StubProvider())
+        tracks = [{"track_id": str(i), "title": f"T{i}", "duration_ms": 60000} for i in range(1, 5)]
+        await hub.set_queue(tracks, bump=False)  # current=1, queue=[2,3,4]
+        rev = hub.data["queue_rev"]
+        gen = hub.data["stream_gen"]
+
+        # Wrong track_id at index 1 fails safely without mutating
+        ok, _ = await hub.propose_remove_queue_item(rev, 1, "999")
+        self.assertFalse(ok)
+        self.assertEqual([t["track_id"] for t in hub.data["queue"]], ["2", "3", "4"])
+
+        # Valid proposal removes T3 (index 1), increments rev, does not interrupt stream
+        ok, _ = await hub.propose_remove_queue_item(rev, 1, "3")
+        self.assertTrue(ok)
+        self.assertEqual([t["track_id"] for t in hub.data["queue"]], ["2", "4"])
+        self.assertEqual(hub.data["queue_rev"], rev + 1)
+        self.assertEqual(hub.data["stream_gen"], gen)
+
+        # Stale proposal using old rev fails safely (would otherwise delete T4!)
+        ok, _ = await hub.propose_remove_queue_item(rev, 1, "4")
+        self.assertFalse(ok)
+        self.assertEqual([t["track_id"] for t in hub.data["queue"]], ["2", "4"])
+
+    async def test_queue_clear_proposal_occ_and_preserves_current_track(self) -> None:
+        hub = HubState(cfg=Settings(), provider=_StubProvider())
+        tracks = [{"track_id": str(i), "title": f"T{i}", "duration_ms": 60000} for i in range(1, 4)]
+        await hub.set_queue(tracks, bump=False)  # current=1, queue=[2,3]
+        stale_rev = hub.data["queue_rev"]
+        await hub.enqueue_tracks([{"track_id": "4", "title": "T4", "duration_ms": 60000}])
+        fresh_rev = hub.data["queue_rev"]
+        gen = hub.data["stream_gen"]
+
+        # Stale clear fails safely so newly enqueued T4 isn't wiped
+        ok, _ = await hub.propose_clear_queue(stale_rev)
+        self.assertFalse(ok)
+        self.assertEqual([t["track_id"] for t in hub.data["queue"]], ["2", "3", "4"])
+
+        # Fresh clear empties upcoming queue without interrupting current track
+        ok, _ = await hub.propose_clear_queue(fresh_rev)
+        self.assertTrue(ok)
+        self.assertEqual(hub.data["queue"], [])
+        self.assertEqual(hub.current_track()["track_id"], "1")
+        self.assertEqual(hub.data["stream_gen"], gen)
+        self.assertEqual(hub.data["queue_rev"], fresh_rev + 1)
+
 
 class InsightsProviderTests(unittest.IsolatedAsyncioTestCase):
     def test_discovered_plugins_satisfy_contract(self) -> None:

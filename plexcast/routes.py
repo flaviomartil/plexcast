@@ -338,6 +338,32 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         )
         return JSONResponse({"ok": True, "state": hub.data})
 
+    @app.post("/car/api/queue/remove", dependencies=[Depends(auth.require_session)])
+    async def api_queue_remove(request: Request) -> JSONResponse:
+        body = await request.json()
+        if "expected_rev" not in body or "index" not in body:
+            raise HTTPException(status_code=400, detail="Missing expected_rev or index")
+        ok, reason = await hub.propose_remove_queue_item(
+            int(body["expected_rev"]),
+            int(body["index"]),
+            str(body.get("track_id", "")),
+        )
+        return JSONResponse(
+            {"ok": ok, "detail": reason, "state": hub.data},
+            status_code=200 if ok else 409,
+        )
+
+    @app.post("/car/api/queue/clear", dependencies=[Depends(auth.require_session)])
+    async def api_queue_clear(request: Request) -> JSONResponse:
+        body = await request.json()
+        if "expected_rev" not in body:
+            raise HTTPException(status_code=400, detail="Missing expected_rev")
+        ok, reason = await hub.propose_clear_queue(int(body["expected_rev"]))
+        return JSONResponse(
+            {"ok": ok, "detail": reason, "state": hub.data},
+            status_code=200 if ok else 409,
+        )
+
     # --- Media Proxies (Artwork & Audio Stream) ---
 
     @app.get("/car/art", dependencies=[Depends(auth.require_session)])

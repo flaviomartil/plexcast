@@ -28,6 +28,7 @@ const pairDot = $('pairDot');
 const overlayDot = $('overlayDot');
 const overlayStatusTitle = $('overlayStatusTitle');
 const overlayStatusSub = $('overlayStatusSub');
+const drawerQueueCount = $('drawerQueueCount');
 const drawerHistCount = $('drawerHistCount');
 const drawerPairStatus = $('drawerPairStatus');
 const drawerPkStatus = $('drawerPkStatus');
@@ -39,6 +40,7 @@ const searchClear = $('searchClear');
 let curState = {};
 let activeTab = 'home';
 let inHistoryView = false;
+let inQueueView = false;
 let browseOffset = 0;
 let browseTotal = 0;
 let browseItems = [];
@@ -179,8 +181,10 @@ function renderState(st) {
   curState = st || {};
   const connected = !!curState.player_connected;
   updateConnectionUI(connected);
+  drawerQueueCount.textContent = String((curState.queue || []).length);
   drawerHistCount.textContent = String((curState.history || []).length);
   if (inHistoryView) renderHistoryTracks();
+  if (inQueueView) renderQueueTracks();
 
   if (!autoPromptedPairing) {
     autoPromptedPairing = true;
@@ -191,6 +195,57 @@ function renderState(st) {
   $('npSub').textContent = cur ? (cur.subtitle || '') : (connected ? 'Tesla ready' : 'Open menu to pair Tesla');
   if (cur && cur.thumb) $('npArt').src = cur.thumb;
   $('playBtn').innerHTML = icon(curState.playing ? 'pause' : 'play', 'ic');
+}
+
+function renderQueueTracks() {
+  const q = curState.queue || [];
+  const hero = el('div', {cls: 'detail-hero'},
+    el('div', {cls: 'detail-art', html: icon('queue', 'ic lg')}),
+    el('div', {cls: 'detail-meta'},
+      el('div', {cls: 'detail-title', text: 'Queue'}),
+      el('div', {cls: 'detail-sub', text: `${q.length} upcoming track${q.length === 1 ? '' : 's'}`}),
+    ),
+  );
+  const body = q.length
+    ? [
+        el('div', {cls: 'detail-actions single'},
+          el('button', {
+            cls: 'act-btn danger',
+            html: `${icon('trash', 'ic sm')} Clear Queue`,
+            onclick: proposeQueueClear,
+          }),
+        ),
+        el('div', {cls: 'song-list'}, q.map((trk, idx) => el('div', {
+          cls: 'song-row',
+          onclick: () => ctrl('queue_pick', idx),
+        },
+          trk.thumb
+            ? el('img', {cls: 'song-thumb', src: trk.thumb, loading: 'lazy'})
+            : el('div', {cls: 'song-thumb'}),
+          el('div', {cls: 'song-row-txt'},
+            el('div', {cls: 'song-row-t', text: trk.title || 'Track'}),
+            el('div', {cls: 'song-row-s', text: trk.subtitle || trk.artist || ''}),
+          ),
+          el('div', {cls: 'song-dur', text: fmtDur(trk.duration_ms)}),
+          el('button', {
+            cls: 'song-del',
+            title: 'Remove from queue',
+            'aria-label': 'Remove from queue',
+            html: icon('trash', 'ic sm'),
+            onclick: (e) => {
+              e.stopPropagation();
+              proposeQueueRemove(idx, trk);
+            },
+          }),
+        ))),
+      ]
+    : el('div', {cls: 'empty', text: 'Queue is empty.'});
+
+  mount(contentEl, el('div', {cls: 'detail-wrap'},
+    el('button', {cls: 'detail-back', html: `${icon('back', 'ic sm')} Back`, onclick: () => { inQueueView = false; switchTab(activeTab); }}),
+    hero,
+    body,
+  ));
 }
 
 function renderHistoryTracks() {
@@ -223,7 +278,8 @@ const openDrawer = () => { $('drawer').classList.add('open'); $('drawerBackdrop'
 const closeDrawer = () => { $('drawer').classList.remove('open'); $('drawerBackdrop').classList.remove('open'); };
 const openPairing = (manual = false) => { pairOverlay.classList.add('open'); if (manual) pairMsg.textContent = ''; };
 const closePairing = () => { stopQrScanner(); pairOverlay.classList.remove('open'); };
-const openHistoryView = () => { inHistoryView = true; contentEl.scrollTop = 0; renderHistoryTracks(); };
+const openHistoryView = () => { inQueueView = false; inHistoryView = true; contentEl.scrollTop = 0; renderHistoryTracks(); };
+const openQueueView = () => { inHistoryView = false; inQueueView = true; contentEl.scrollTop = 0; renderQueueTracks(); };
 const togglePlay = () => ctrl(curState.playing ? 'pause' : 'play');
 
 function onSelectItem(item) {
@@ -233,6 +289,7 @@ function onSelectItem(item) {
 
 function switchTab(tab) {
   inHistoryView = false;
+  inQueueView = false;
   activeTab = tab;
   searchInput.value = '';
   searchClear.style.display = 'none';
@@ -267,12 +324,52 @@ function cycleTheme() {
 }
 
 /* --- Async API: Playback, Browse & Search --- */
-async function ctrl(action) {
-  await fetch('/car/api/control' + tokQ, {
+async function ctrl(action, index = 0) {
+  const r = await fetch('/car/api/control' + tokQ, {
     method: 'POST',
     headers: {'Content-Type': 'application/json'},
-    body: JSON.stringify({action}),
+    body: JSON.stringify({action, index}),
   });
+  if (r.ok) {
+    const d = await r.json().catch(() => ({}));
+    if (d.state) renderState(d.state);
+  }
+}
+
+async function proposeQueueRemove(index, trk) {
+  const expected_rev = Number(curState.queue_rev || 0);
+  try {
+    const r = await fetch('/car/api/queue/remove' + tokQ, {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({expected_rev, index, track_id: (trk && trk.track_id) || ''}),
+    });
+    const d = await r.json().catch(() => ({}));
+    if (d.state) renderState(d.state);
+    if (r.status === 409) return showToast(d.detail || 'Queue changed — refreshed');
+    if (!r.ok) return showToast(d.detail || 'Could not remove track');
+    showToast('Removed ' + ((trk && trk.title) || 'track'));
+  } catch (e) {
+    showToast('Remove failed: ' + e.message);
+  }
+}
+
+async function proposeQueueClear() {
+  const expected_rev = Number(curState.queue_rev || 0);
+  try {
+    const r = await fetch('/car/api/queue/clear' + tokQ, {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({expected_rev}),
+    });
+    const d = await r.json().catch(() => ({}));
+    if (d.state) renderState(d.state);
+    if (r.status === 409) return showToast(d.detail || 'Queue changed — refreshed');
+    if (!r.ok) return showToast(d.detail || 'Could not clear queue');
+    showToast('Queue cleared');
+  } catch (e) {
+    showToast('Clear failed: ' + e.message);
+  }
 }
 
 async function playPayload(payload) {
@@ -299,6 +396,7 @@ async function playPayload(payload) {
 
 async function openDetailView(item) {
   inHistoryView = false;
+  inQueueView = false;
   contentEl.scrollTop = 0;
   mount(contentEl, el('div', {cls: 'empty', text: 'Loading tracks...'}));
   const d = await (await fetch(apiUrl('/car/api/detail', `track_id=${encodeURIComponent(item.track_id)}&kind=${encodeURIComponent(item.kind)}`))).json();
@@ -315,6 +413,7 @@ async function openDetailView(item) {
 
 async function loadHome() {
   inHistoryView = false;
+  inQueueView = false;
   mount(contentEl, el('div', {cls: 'empty', text: 'Loading shelves...'}));
   const d = await (await fetch('/car/api/home' + tokQ)).json();
   const shelves = (d.shelves || []).map(sh => makeShelf(sh.title, sh.items)).filter(Boolean);
@@ -323,6 +422,7 @@ async function loadHome() {
 
 async function loadBrowse(tab, append = false) {
   inHistoryView = false;
+  inQueueView = false;
   if (!append) {
     browseOffset = 0;
     browseItems = [];
@@ -355,6 +455,7 @@ async function loadBrowse(tab, append = false) {
 
 async function runSearch(q) {
   inHistoryView = false;
+  inQueueView = false;
   const seq = ++searchSeq;
   if (searchAbort) searchAbort.abort();
   searchAbort = new AbortController();

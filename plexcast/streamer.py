@@ -47,6 +47,7 @@ class HubState:
             "playing": False,
             "player_connected": False,
             "stream_gen": 0,
+            "queue_rev": 0,
             "track_offset_ms": 0,
             "track_started_at": 0.0,
             "status_text": "Ready",
@@ -205,6 +206,38 @@ class HubState:
             self.ws_clients.discard(ws)
             self.ws_players.discard(ws)
 
+    def _bump_queue_rev(self) -> int:
+        self.data["queue_rev"] = int(self.data.get("queue_rev", 0)) + 1
+        return self.data["queue_rev"]
+
+    async def propose_remove_queue_item(self, expected_rev: int, index: int, track_id: str = "") -> tuple[bool, str]:
+        """Optimistic concurrency proposal: delete a single queued item only if rev and identity match."""
+        async with self.lock():
+            cur_rev = int(self.data.get("queue_rev", 0))
+            if expected_rev != cur_rev:
+                return (False, "Queue changed — refreshed")
+            q = self.data["queue"]
+            if index < 0 or index >= len(q):
+                return (False, "Track no longer in queue")
+            if track_id and str(q[index].get("track_id", "")) != str(track_id):
+                return (False, "Queue order changed — refreshed")
+            q.pop(index)
+            self._bump_queue_rev()
+            await self.broadcast()
+            return (True, "")
+
+    async def propose_clear_queue(self, expected_rev: int) -> tuple[bool, str]:
+        """Optimistic concurrency proposal: clear upcoming queue only if caller observed latest rev."""
+        async with self.lock():
+            cur_rev = int(self.data.get("queue_rev", 0))
+            if expected_rev != cur_rev:
+                return (False, "Queue changed — refreshed")
+            if self.data["queue"]:
+                self.data["queue"] = []
+                self._bump_queue_rev()
+                await self.broadcast()
+            return (True, "")
+
     async def enqueue_tracks(self, tracks: list[dict[str, Any]], status: str = "") -> None:
         """Append tracks to the backend-mastered queue; auto-start if nothing is currently playing."""
         if not tracks:
@@ -214,6 +247,7 @@ class HubState:
                 await self._set_queue_locked(tracks, start_index=0, status=status, bump=True)
                 return
             self.data["queue"].extend(tracks)
+            self._bump_queue_rev()
             self.data["status_text"] = status or f"Queued {tracks[0].get('title', 'tracks')}"
             await self.broadcast()
 
@@ -230,6 +264,7 @@ class HubState:
             # Prepend any remaining tracks ahead of the existing queue so nothing in the queue is lost
             if len(tracks) > 1:
                 self.data["queue"] = list(tracks[1:]) + self.data["queue"]
+                self._bump_queue_rev()
             self.data["playing"] = True
             self.data["status_text"] = status or f"Playing {tracks[0].get('title', 'Track')}"
             self._reset_clock(0, playing=True)
@@ -256,6 +291,7 @@ class HubState:
             playing=True,
             status_text=status or f"Playing {active['title']}",
         )
+        self._bump_queue_rev()
         self._reset_clock(0, playing=True)
         if bump:
             self.bump_stream()
@@ -317,6 +353,7 @@ class HubState:
                     if not self.data.get("current_track"):
                         if q:
                             self.data["current_track"] = q.pop(0)
+                            self._bump_queue_rev()
                         elif await self._start_auto_radio_locked(bump=True):
                             return
                     self.data["playing"] = True
@@ -325,6 +362,7 @@ class HubState:
                     self.record_history(self.data.get("current_track"))
                     if q:
                         self.data["current_track"] = q.pop(0)
+                        self._bump_queue_rev()
                         self.data["playing"] = True
                         self._reset_clock(0, playing=True)
                     elif await self._start_auto_radio_locked(bump=True):
@@ -338,6 +376,7 @@ class HubState:
                 if hist:
                     if self.data.get("current_track"):
                         q.insert(0, self.data["current_track"])
+                        self._bump_queue_rev()
                     self.data["current_track"] = hist.pop()
                     self.data["playing"] = True
                     self._reset_clock(0, playing=True)
@@ -347,6 +386,7 @@ class HubState:
                 self.data["override_track"] = None
                 self.data["current_track"] = q[index]
                 self.data["queue"] = q[index + 1 :]
+                self._bump_queue_rev()
                 self.data["playing"] = True
                 self._reset_clock(0, playing=True)
             self.bump_stream()
@@ -364,6 +404,7 @@ class HubState:
                 if not self.data.get("current_track"):
                     if q:
                         self.data["current_track"] = q.pop(0)
+                        self._bump_queue_rev()
                     else:
                         if not await self._start_auto_radio_locked(bump=False):
                             self.data["playing"] = False
@@ -374,6 +415,7 @@ class HubState:
                 self.record_history(self.data.get("current_track"))
                 if q:
                     self.data["current_track"] = q.pop(0)
+                    self._bump_queue_rev()
                 else:
                     if not await self._start_auto_radio_locked(bump=False):
                         self.data["playing"] = False
